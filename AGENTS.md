@@ -36,18 +36,22 @@ src/
 │   ├── index.ts           # Invitations<TRole, TPayload> class (consumer-facing API)
 │   └── types.ts           # public TypeScript interfaces
 └── component/
-    ├── schema.ts           # sandboxed table: invitations {token, resourceRef, role?, inviterRef?, inviteeRef?, payload?, state, createdAt, expiresAt, acceptedAt?, acceptedBy?, revokedAt?}
+    ├── schema.ts           # sandboxed table: invitations {tokenHash?, token? (deprecated, migration-only), resourceRef, role?, inviterRef?, inviteeRef?, payload?, state, createdAt, expiresAt, acceptedAt?, acceptedBy?, revokedAt?}
     ├── convex.config.ts    # defineComponent("invitations")
-    ├── mutations.ts        # issue, accept, revoke, peek, prune
+    ├── mutations.ts        # issue, accept, revoke, peek, migrateLegacyTokens, prune
     ├── queries.ts          # getByToken, listPending, listByResourceState
     ├── validators.ts       # shared validators (invitationState, invitationView, jsonValue)
-    └── crons.ts            # daily prune cron (self-rescheduling)
+    ├── guards.ts           # argument guards: ref length cap (MAX_REF_LENGTH), finite/non-NaN times
+    ├── token.ts            # token length check (1-512) and SHA-256 tokenDigest
+    ├── legacyToken.ts      # raw-token fallback lookup and per-row digest migration for legacy rows
+    └── crons.ts            # two daily crons: invitations:prune, invitations:migrate-legacy-tokens
 ```
 
-Sandboxed table: `invitations` — indexed `by_token` (redemption/lookup), `by_resource_state`
-(pending-per-resource listing + audit), `by_state_expires` (TTL expiry sweep), and `by_state_created`
-(retention sweep). No host tables are touched. The stored `role`/`payload` are opaque to the
-component; the host narrows them via `roleValidator`/`payloadValidator` at the client boundary.
+Sandboxed table: `invitations` — indexed `by_token_hash` (redemption/lookup), `by_token` (legacy
+raw-token rows only, until migrated), `by_resource_state` (pending-per-resource listing + audit),
+`by_state_expires` (TTL expiry sweep), and `by_state_created` (retention sweep). No host tables are
+touched. The stored `role`/`payload` are opaque to the component; the host narrows them via
+`roleValidator`/`payloadValidator` at the client boundary.
 
 ## Ownership boundary
 
@@ -127,7 +131,7 @@ partition.
 
 | Changed | Update in the same commit |
 |---------|--------------------------|
-| Public API (issue/accept/revoke/peek/getByToken/listPending/listByResourceState/prune signatures) | README `## API` table, `docs/API.md`, `llms.txt` context |
+| Public API (issue/accept/revoke/peek/migrateLegacyTokens/getByToken/listPending/listByResourceState/prune signatures) | README `## API` table, `docs/API.md`, `llms.txt` context |
 | Config options / defaults (validators, TTL, retention, generateToken, batch) | README `## API` and `## Limits and gotchas`, `docs/API.md` `## Client` section |
 | Schema / table / indexes | `docs/API.md` `## Storage` |
 | Error codes | `docs/API.md` → `## Error codes` table, README `## Errors and fixes` table |
