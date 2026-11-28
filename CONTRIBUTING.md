@@ -55,8 +55,8 @@ is exempt).
 Maintainers only. Every publish runs in `.github/workflows/publish.yml` with npm trusted
 publishing and provenance; nothing is published from a local machine.
 
-- Canary (`@canary`): every push to `main` that touches the package or its shipped docs publishes
-  one; you can also run the workflow manually on `main`. Canaries never move `@latest`.
+- Canary (`@canary`): every push to `main` publishes one; you can also run the workflow manually
+  on `main`. Canaries never move `@latest`.
 - Stable (`@latest`): merge a PR that sets `package.json` `version` and adds a matching
   `## [X.Y.Z]` entry to `CHANGELOG.md`, then push the tag `vX.Y.Z` on that `main` commit.
 
