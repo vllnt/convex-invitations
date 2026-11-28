@@ -20,8 +20,8 @@ All notable changes to this project are documented here. The format is based on
   `""`, with `INVALID_ARGUMENT`; `accept` rejects an empty `acceptedBy` the same way. Pass a real
   identifier, or omit the optional refs instead of passing `""`.
 - **Breaking:** `issue` rejects an `expiresAt` that is `NaN`, infinite or not after the server time
-  (so a `NaN`, infinite, zero or negative `ttlMs`) with `INVALID_ARGUMENT`. Before, a non-finite
-  expiry stored an invitation that never expired. Pass a positive `ttlMs` or a future `expiresAt`.
+  (so a `NaN`, infinite, zero or negative `ttlMs`) with `INVALID_ARGUMENT`. Before, a `NaN` or
+  `Infinity` expiry stored an invitation that never expired. Pass a positive `ttlMs` or a future `expiresAt`.
 - **Breaking:** `prune` rejects a `NaN` `before` or `retentionBefore` with `INVALID_ARGUMENT`
   instead of running the sweep with it. Omit the cutoff for the default, or pass a number
   (`Infinity` is still allowed).
@@ -32,13 +32,13 @@ All notable changes to this project are documented here. The format is based on
   `>=18`). The peer range `convex@^1.45.0` is unchanged.
 - The README, `docs/API.md` and `llms.txt` are rewritten: an API table, an errors-and-fixes table for
   every error code, limits and gotchas, and compatibility. TSDoc covers every public export.
-  `homepage` points at https://oss.vllnt.com/packages/convex-invitations.
+  `homepage` points at https://oss.vllnt.com/packages/convex-invitations, and the npm
+  `description` and `keywords` are rewritten.
 
 ### Added
 
 - The npm package ships `docs/API.md`, `CHANGELOG.md` and `llms.txt`, so the docs under
   `node_modules/@vllnt/convex-invitations/` match the installed version.
-- Canary builds of `main` are published under the `canary` dist-tag; they never move `latest`.
 
 ### Fixed
 
@@ -51,13 +51,7 @@ All notable changes to this project are documented here. The format is based on
 - The `Parser` and `Invitations` doc comments no longer suggest a Convex `v.*` validator's `.parse`,
   which does not exist; they show a plain `(value: unknown) => T` function.
 
-### Security
-
-- Releases are published only from CI with npm trusted publishing and provenance.
-
-Internal: CI, tests, a docs contract test and release tooling; pnpm through Corepack; the Renovate
-config is removed; running CI jobs on `main` are no longer cancelled (a queued run can still be
-replaced).
+Internal: CI, tests, a docs contract test and release tooling.
 
 ## [0.1.0] - 2026-09-01
 
