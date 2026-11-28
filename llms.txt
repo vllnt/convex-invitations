@@ -15,7 +15,8 @@ the grant in the same host mutation. `inviteeRef` is not enforced. `getByToken` 
 the stored state, so a past-TTL invite can read `pending` until `peek` or the daily prune cron stores
 `expired`. Errors are `ConvexError` with `data.code` `INVALID_TOKEN`, `INVALID_ARGUMENT`,
 `INVALID_BATCH`, `DUPLICATE_TOKEN`, `NOT_FOUND`, `EXPIRED`, `ALREADY_ACCEPTED`, `ALREADY_REVOKED` or
-`ALREADY_EXPIRED`. Tokens are 1 to 512 characters. Default TTL 7 days; terminal invites are deleted
+`ALREADY_EXPIRED`. Tokens are 1 to 512 characters; `resourceRef`, `inviterRef`, `inviteeRef` and
+`acceptedBy` are 1 to 256 characters (UTF-16 code units, `string.length`), else `INVALID_ARGUMENT`. Default TTL 7 days; terminal invites are deleted
 30 days after `createdAt`; `prune` batch 1 to 500 (default 200), `migrateLegacyTokens` batch 1 to 100
 (default 50). The host owns auth, delivery and the meaning of `resourceRef`, `role` and `payload`;
 there is no React entry.

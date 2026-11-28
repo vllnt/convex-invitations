@@ -3,7 +3,7 @@ import { api } from "./_generated/api.js";
 import { mutation } from "./_generated/server.js";
 import { DEFAULT_RETENTION_MS } from "../shared.js";
 import { migrateLegacyToken, withLegacyTokenFallback } from "./legacyToken.js";
-import { requireFiniteTime, requireNonEmpty, requireNotNaN } from "./guards.js";
+import { requireFiniteTime, requireNotNaN, requireRef } from "./guards.js";
 import { tokenDigest, validateToken } from "./token.js";
 import { invitationView, jsonValue } from "./validators.js";
 
@@ -23,6 +23,11 @@ const MAX_MIGRATION_BATCH = 100;
  * open invite. `resourceRef`, `role`, `inviterRef`, `inviteeRef`, and `payload`
  * are opaque host data carried through to acceptance; the component never
  * inspects them.
+ *
+ * @throws `ConvexError({ code: "INVALID_ARGUMENT" })` when `resourceRef`, or a
+ *   given `inviterRef`/`inviteeRef`, is empty or longer than 256 UTF-16 code
+ *   units (JavaScript `string.length`), or `expiresAt` is not finite or not in
+ *   the future. No row is written.
  */
 export const issue = mutation({
   args: {
@@ -37,9 +42,9 @@ export const issue = mutation({
   returns: v.object({ token: v.string(), expiresAt: v.number() }),
   handler: async (ctx, args) => {
     validateToken(args.token);
-    requireNonEmpty("resourceRef", args.resourceRef);
-    if (args.inviterRef !== undefined) requireNonEmpty("inviterRef", args.inviterRef);
-    if (args.inviteeRef !== undefined) requireNonEmpty("inviteeRef", args.inviteeRef);
+    requireRef("resourceRef", args.resourceRef);
+    if (args.inviterRef !== undefined) requireRef("inviterRef", args.inviterRef);
+    if (args.inviteeRef !== undefined) requireRef("inviteeRef", args.inviteeRef);
     requireFiniteTime("expiresAt", args.expiresAt);
     const createdAt = Date.now();
     if (args.expiresAt <= createdAt) {
@@ -137,6 +142,12 @@ export const migrateLegacyTokens = mutation({
  * `pending → expired` instead; the TTL is still enforced on read (the stale
  * invite can never be accepted).
  *
+ * Only `acceptedBy` is length-checked; the stored refs are not re-validated, so
+ * a row written before the 256 limit with a longer ref can still be accepted.
+ *
+ * @throws `ConvexError({ code: "INVALID_ARGUMENT" })` when `acceptedBy` is empty
+ *   or longer than 256 UTF-16 code units (JavaScript `string.length`); the
+ *   invite stays `pending`.
  * @throws `ConvexError({ code: "NOT_FOUND" })` when no invitation has `token`.
  * @throws `ConvexError({ code: "EXPIRED" })` when the invite's TTL has elapsed.
  * @throws `ConvexError({ code: "ALREADY_<STATE>" })` when the invite was already
@@ -152,7 +163,7 @@ export const accept = mutation({
   }),
   handler: async (ctx, args) => {
     validateToken(args.token);
-    requireNonEmpty("acceptedBy", args.acceptedBy);
+    requireRef("acceptedBy", args.acceptedBy);
     const tokenHash = await tokenDigest(args.token);
     const hashed = await ctx.db
       .query("invitations")

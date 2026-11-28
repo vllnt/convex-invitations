@@ -1,0 +1,266 @@
+/// <reference types="vite/client" />
+import { convexTest } from "convex-test";
+import { ConvexError } from "convex/values";
+import { describe, expect, test } from "vitest";
+import { api } from "./_generated/api.js";
+import schema from "./schema.js";
+import { tokenDigest } from "./token.js";
+
+const modules = import.meta.glob("./**/*.ts");
+
+function setup() {
+  return convexTest(schema, modules);
+}
+
+const max = "x".repeat(256);
+const over = "x".repeat(257);
+const page = { numItems: 10, cursor: null };
+
+function issueArgs(overrides: Record<string, string>) {
+  return {
+    token: "tok",
+    resourceRef: "org",
+    expiresAt: Date.now() + 60_000,
+    ...overrides,
+  };
+}
+
+async function expectInvalidArgument(call: Promise<unknown>): Promise<void> {
+  const error: unknown = await call.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  expect(error).toBeInstanceOf(ConvexError);
+  expect(error).toMatchObject({
+    data: {
+      code: "INVALID_ARGUMENT",
+      message: expect.stringMatching(/at most 256 characters/),
+    },
+  });
+}
+
+describe("host reference length cap", () => {
+  test("exactly 256 characters is accepted for every reference", async () => {
+    const t = setup();
+    await t.mutation(
+      api.mutations.issue,
+      issueArgs({ resourceRef: max, inviterRef: max, inviteeRef: max }),
+    );
+    expect(
+      await t.mutation(api.mutations.accept, { token: "tok", acceptedBy: max }),
+    ).toMatchObject({ resourceRef: max });
+    expect(
+      await t.query(api.queries.getByToken, { token: "tok" }),
+    ).toMatchObject({
+      inviterRef: max,
+      inviteeRef: max,
+      acceptedBy: max,
+      state: "accepted",
+    });
+  });
+
+  test.each(["resourceRef", "inviterRef", "inviteeRef"])(
+    "issue rejects a 257-character %s and writes no row",
+    async (field) => {
+      const t = setup();
+      await expectInvalidArgument(
+        t.mutation(api.mutations.issue, issueArgs({ [field]: over })),
+      );
+      expect(
+        await t.run((ctx) => ctx.db.query("invitations").collect()),
+      ).toHaveLength(0);
+    },
+  );
+
+  test("accept rejects a 257-character acceptedBy and leaves the invite pending", async () => {
+    const t = setup();
+    await t.mutation(api.mutations.issue, issueArgs({}));
+    await expectInvalidArgument(
+      t.mutation(api.mutations.accept, { token: "tok", acceptedBy: over }),
+    );
+    const stored = await t.query(api.queries.getByToken, { token: "tok" });
+    expect(stored).toMatchObject({ state: "pending" });
+    expect(stored).not.toHaveProperty("acceptedBy");
+  });
+
+  test("the limit counts UTF-16 code units (string.length), not code points", async () => {
+    const emoji = "\u{1F600}";
+    const fits = emoji.repeat(128);
+    const tooLong = emoji.repeat(129);
+    expect(fits.length).toBe(256);
+    expect([...tooLong]).toHaveLength(129);
+    expect(tooLong.length).toBe(258);
+    expect(`${fits}a`.length).toBe(257);
+
+    const t = setup();
+    await t.mutation(api.mutations.issue, issueArgs({ resourceRef: fits }));
+    await expectInvalidArgument(
+      t.mutation(
+        api.mutations.issue,
+        issueArgs({ token: "tok-2", resourceRef: `${fits}a` }),
+      ),
+    );
+    await expectInvalidArgument(
+      t.mutation(
+        api.mutations.issue,
+        issueArgs({ token: "tok-3", inviteeRef: tooLong }),
+      ),
+    );
+    await expectInvalidArgument(
+      t.mutation(api.mutations.accept, {
+        token: "tok",
+        acceptedBy: `${fits}a`,
+      }),
+    );
+    expect(
+      await t.mutation(api.mutations.accept, {
+        token: "tok",
+        acceptedBy: fits,
+      }),
+    ).toMatchObject({ resourceRef: fits });
+  });
+});
+
+describe("rows stored before the cap with longer references", () => {
+  const long = "r".repeat(1000);
+  const inviter = "i".repeat(600);
+  const invitee = "e".repeat(600);
+
+  async function seedOldRow(
+    t: ReturnType<typeof setup>,
+    token: string,
+    times: { createdAt: number; expiresAt: number },
+  ) {
+    const tokenHash = await tokenDigest(token);
+    return t.run((ctx) =>
+      ctx.db.insert("invitations", {
+        tokenHash,
+        resourceRef: long,
+        inviterRef: inviter,
+        inviteeRef: invitee,
+        state: "pending",
+        ...times,
+      }),
+    );
+  }
+
+  const live = () => ({
+    createdAt: Date.now(),
+    expiresAt: Date.now() + 60_000,
+  });
+
+  test("stay readable through getByToken, peek, listPending and listByResourceState", async () => {
+    const t = setup();
+    await seedOldRow(t, "old", live());
+    const refs = {
+      resourceRef: long,
+      inviterRef: inviter,
+      inviteeRef: invitee,
+      state: "pending",
+    };
+    expect(
+      await t.query(api.queries.getByToken, { token: "old" }),
+    ).toMatchObject(refs);
+    expect(
+      await t.mutation(api.mutations.peek, { token: "old" }),
+    ).toMatchObject(refs);
+    const pending = await t.query(api.queries.listPending, {
+      resourceRef: long,
+      paginationOpts: page,
+    });
+    expect(pending.page).toHaveLength(1);
+    expect(pending.page[0]).toMatchObject(refs);
+    const byState = await t.query(api.queries.listByResourceState, {
+      resourceRef: long,
+      state: "pending",
+      paginationOpts: page,
+    });
+    expect(byState.page[0]).toMatchObject(refs);
+  });
+
+  test("can be accepted with a short acceptedBy; the stored refs are kept, not re-validated", async () => {
+    const t = setup();
+    const id = await seedOldRow(t, "old", live());
+    expect(
+      await t.mutation(api.mutations.accept, {
+        token: "old",
+        acceptedBy: "user_1",
+      }),
+    ).toMatchObject({ resourceRef: long });
+    expect(await t.run((ctx) => ctx.db.get("invitations", id))).toMatchObject({
+      resourceRef: long,
+      inviterRef: inviter,
+      inviteeRef: invitee,
+      state: "accepted",
+      acceptedBy: "user_1",
+    });
+  });
+
+  test("an oversized acceptedBy is still rejected on an old row", async () => {
+    const t = setup();
+    await seedOldRow(t, "old", live());
+    await expectInvalidArgument(
+      t.mutation(api.mutations.accept, { token: "old", acceptedBy: over }),
+    );
+    expect(
+      await t.query(api.queries.getByToken, { token: "old" }),
+    ).toMatchObject({
+      state: "pending",
+    });
+  });
+
+  test("can be revoked, keeping the stored refs", async () => {
+    const t = setup();
+    const id = await seedOldRow(t, "old", live());
+    expect(await t.mutation(api.mutations.revoke, { token: "old" })).toBeNull();
+    expect(await t.run((ctx) => ctx.db.get("invitations", id))).toMatchObject({
+      resourceRef: long,
+      inviterRef: inviter,
+      state: "revoked",
+    });
+  });
+
+  test("expire through peek and prune, then prune deletes them past retention", async () => {
+    const t = setup();
+    const past = {
+      createdAt: Date.now() - 120_000,
+      expiresAt: Date.now() - 60_000,
+    };
+    const peeked = await seedOldRow(t, "old-peek", past);
+    const swept = await seedOldRow(t, "old-prune", past);
+
+    expect(
+      await t.mutation(api.mutations.peek, { token: "old-peek" }),
+    ).toMatchObject({
+      resourceRef: long,
+      state: "expired",
+    });
+    expect(await t.mutation(api.mutations.prune, { batch: 10 })).toBe(1);
+    expect(
+      await t.run((ctx) => ctx.db.get("invitations", swept)),
+    ).toMatchObject({
+      resourceRef: long,
+      state: "expired",
+    });
+
+    expect(
+      await t.mutation(api.mutations.prune, {
+        retentionBefore: Date.now(),
+        batch: 10,
+      }),
+    ).toBe(2);
+    expect(await t.run((ctx) => ctx.db.get("invitations", peeked))).toBeNull();
+    expect(await t.run((ctx) => ctx.db.get("invitations", swept))).toBeNull();
+  });
+
+  test("issue still rejects a new invite to the same long resourceRef", async () => {
+    const t = setup();
+    await seedOldRow(t, "old", live());
+    await expectInvalidArgument(
+      t.mutation(
+        api.mutations.issue,
+        issueArgs({ token: "new", resourceRef: long }),
+      ),
+    );
+  });
+});

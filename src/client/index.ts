@@ -233,6 +233,11 @@ export class Invitations<TRole = unknown, TPayload = unknown> {
    * minted by `generateToken` (a UUID by default). Expiry resolves to
    * `opts.expiresAt` if given, else `now + (opts.ttlMs ?? the client default)`.
    * `role`/`payload` are validated against the host validators before storage.
+   *
+   * @throws `ConvexError({ code: "INVALID_ARGUMENT" })` when `resourceRef`, or a
+   *   given `inviterRef`/`inviteeRef`, is empty or longer than 256 UTF-16 code
+   *   units (JavaScript `string.length`), or the resolved `expiresAt` is not
+   *   finite or not in the future. Nothing is stored.
    */
   async issue(
     ctx: RunMutationCtx,
@@ -259,6 +264,10 @@ export class Invitations<TRole = unknown, TPayload = unknown> {
    * `role`/`payload`). Rejects a missing, expired, or already-terminal invite
    * (the component throws a coded `ConvexError`); two racing accepts yield
    * exactly one winner.
+   *
+   * @throws `ConvexError({ code: "INVALID_ARGUMENT" })` when `acceptedBy` is
+   *   empty or longer than 256 UTF-16 code units (JavaScript `string.length`);
+   *   the invite stays `pending`.
    */
   async accept(
     ctx: RunMutationCtx,
