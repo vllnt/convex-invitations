@@ -4,59 +4,54 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.2.0] - 2026-11-28
 
-## [0.1.1] - 2026-11-28
+### Changed
+
+- **Breaking:** `issue` rejects `resourceRef`, `inviterRef` or `inviteeRef`, and `accept` rejects
+  `acceptedBy`, longer than 256 characters with `INVALID_ARGUMENT`. Characters are UTF-16 code
+  units, i.e. JavaScript `string.length`, so an emoji such as `"\u{1F600}"` counts as 2. A rejected
+  `issue` writes no row; a rejected `accept` leaves the invite `pending`. Shorten or hash longer
+  host identifiers before passing them; rows stored earlier stay readable. No call re-checks stored
+  refs: such a row can still be read, accepted (with a short `acceptedBy`), revoked, expired and
+  pruned, and keeps its refs unchanged, but `issue` rejects a new invite to the same long
+  `resourceRef`.
+- **Breaking:** `issue` rejects an empty `resourceRef`, and an `inviterRef` or `inviteeRef` given as
+  `""`, with `INVALID_ARGUMENT`; `accept` rejects an empty `acceptedBy` the same way. Pass a real
+  identifier, or omit the optional refs instead of passing `""`.
+- **Breaking:** `issue` rejects an `expiresAt` that is `NaN`, infinite or not after the server time
+  (so a `NaN`, infinite, zero or negative `ttlMs`) with `INVALID_ARGUMENT`. Before, a `NaN` or
+  `Infinity` expiry stored an invitation that never expired. Pass a positive `ttlMs` or a future `expiresAt`.
+- **Breaking:** `prune` rejects a `NaN` `before` or `retentionBefore` with `INVALID_ARGUMENT`
+  instead of running the sweep with it. Omit the cutoff for the default, or pass a number
+  (`Infinity` is still allowed).
+- `getByToken` returns `null` for an empty or longer than 512 characters token instead of throwing
+  `INVALID_TOKEN`, so a reactive UI can call it with a placeholder. Treat `null` as "no such invite";
+  the mutations still throw `INVALID_TOKEN`.
+- `engines.node` is `>=20.0.0`, the oldest Node.js any supported convex version runs on (it was
+  `>=18`). The peer range `convex@^1.45.0` is unchanged.
+- The README, `docs/API.md` and `llms.txt` are rewritten: an API table, an errors-and-fixes table for
+  every error code, limits and gotchas, and compatibility. TSDoc covers every public export.
+  `homepage` points at https://oss.vllnt.com/packages/convex-invitations, and the npm
+  `description` and `keywords` are rewritten.
+
+### Added
+
+- The npm package ships `docs/API.md`, `CHANGELOG.md` and `llms.txt`, so the docs under
+  `node_modules/@vllnt/convex-invitations/` match the installed version.
 
 ### Fixed
 
 - `register(t)` from `@vllnt/convex-invitations/test` accepts a `convex-test` instance built from
   any host schema. It was typed to the component's own schema, so `convexTest(hostSchema, modules)`
   failed type-checking with TS2345. Runtime behaviour is unchanged.
-- `issue` rejects an `expiresAt` that is `NaN`, infinite or not in the future (so a `NaN`,
-  infinite, zero or negative `ttlMs`) with `ConvexError({ code: "INVALID_ARGUMENT" })`. Previously a
-  non-finite expiry produced an invitation that never expired.
-- `issue` rejects an empty `resourceRef`, `inviterRef` or `inviteeRef`, and `accept` an empty
-  `acceptedBy`, with `INVALID_ARGUMENT`.
-- `prune` rejects a `NaN` `before` / `retentionBefore` cutoff instead of sweeping every invitation.
-- `getByToken` returns `null` for an empty or over-long token instead of throwing, so reactive UIs
-  can call it with a placeholder. Mutations still throw `INVALID_TOKEN`.
-- The published tarball no longer includes the test file.
-- `@vllnt/convex-invitations/test` now type-checks under `moduleResolution: nodenext` (explicit `.js`
+- `@vllnt/convex-invitations/test` type-checks under `moduleResolution: nodenext` (explicit `.js`
   relative imports, Vite client types referenced).
+- The published tarball no longer includes test files.
 - The `Parser` and `Invitations` doc comments no longer suggest a Convex `v.*` validator's `.parse`,
   which does not exist; they show a plain `(value: unknown) => T` function.
 
-### Changed
-
-- Internal: CI installs pnpm through Corepack instead of a third-party action, does not cancel runs
-  on `main`, and the Renovate config is removed; dependency updates are a manual pass under the
-  7-day rule.
-- Adopt pnpm 10 with a release-age gate; releases are published only from CI with npm trusted
-  publishing and provenance. Pin the deepmerge-ts override to 8.0.2.
-- Document the component error codes and how to use `/test` in a consuming app.
-- The npm package now ships `docs/API.md`, `CHANGELOG.md` and `llms.txt`, so the docs under
-  `node_modules/@vllnt/convex-invitations/` match the installed version. `llms.txt` links shipped
-  files relatively. `pnpm test:package` (run by `pnpm lint`) fails when a required file is missing
-  from the tarball.
-- `docs/API.md` lists the package entry points; the README adds a note for coding agents and states
-  that no other `@vllnt` package is used with this one in code; `homepage` points at
-  https://oss.vllnt.com/packages/convex-invitations.
-- Canary releases publish on every push to `main` that touches the package or its shipped docs,
-  with no repository-variable gate. Canaries use the `canary` dist-tag only and never move `latest`.
-- README rewritten for coding agents: when to use it, install, a complete quick start, an API
-  table linked to `docs/API.md`, common tasks, an errors-and-fixes table for every error code,
-  limits and gotchas, and compatibility. `docs/API.md` documents every export and method with its
-  signature, defaults, limits and errors; `llms.txt` carries the same summary and links.
-- `package.json` `description` and `keywords` describe what the package does in search terms.
-- TSDoc summaries on every public export; the `Invitations` class links its package page with
-  `@see`. A doc comment no longer describes delegating tokens or memberships to other packages.
-- `pnpm test:package` packs and installs the package, checks the README, `docs/API.md` and
-  `llms.txt` against a docs contract (`scripts/check-documentation.mjs`), type-checks every README
-  example against convex 1.45.0 and runs the README test example under Vitest.
-- `pnpm typecheck:tests` also type-checks `src/test.ts` under `moduleResolution: nodenext`.
-- `package.json` `engines.node` is `>=20.0.0`, the oldest Node.js any supported convex version
-  runs on (convex 1.45 to 1.48 need 20, 1.49 and later need 22). It said `>=18`.
+Internal: CI, tests, a docs contract test and release tooling.
 
 ## [0.1.0] - 2026-09-01
 

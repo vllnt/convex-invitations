@@ -330,7 +330,7 @@ Catch it in the host with `error instanceof ConvexError` and read
 | Code               | Thrown by                                      | Cause                                                                                                                                                                  | Fix                                                                                                  |
 | ------------------ | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `INVALID_TOKEN`    | `issue`, `accept`, `revoke`, `peek`            | The token is empty or longer than 512 characters (for `issue`: what `generateToken` returned)                                                                          | Pass the token exactly as `issue` returned it; keep custom tokens 1 to 512 characters               |
-| `INVALID_ARGUMENT` | `issue`, `accept`, `prune`                     | Empty `resourceRef`, `inviterRef`, `inviteeRef` or `acceptedBy`; `expiresAt` not finite or not in the future (also a zero, negative or `NaN` `ttlMs`); `NaN` `before` or `retentionBefore` | Pass non-empty refs (omit optional ones instead of `""`), a positive `ttlMs` or a future `expiresAt` |
+| `INVALID_ARGUMENT` | `issue`, `accept`, `prune`                     | `resourceRef`, `inviterRef`, `inviteeRef` or `acceptedBy` empty or longer than 256 characters (UTF-16 code units, `string.length`); `expiresAt` not finite or not in the future (also a zero, negative or `NaN` `ttlMs`); `NaN` `before` or `retentionBefore` | Pass refs of 1 to 256 characters (omit optional ones instead of `""`; shorten or hash longer host IDs), a positive `ttlMs` or a future `expiresAt` |
 | `INVALID_BATCH`    | `prune`, `migrateLegacyTokens`                 | `batch` is not an integer from 1 to 500 (`prune`) or 1 to 100 (`migrateLegacyTokens`)                                                                                  | Omit `batch` (defaults 200 and 50) or pass an integer in range                                       |
 | `DUPLICATE_TOKEN`  | `issue`                                        | `generateToken` returned a token that an existing invite already uses                                                                                                  | Use an unpredictable generator such as the default `crypto.randomUUID`                               |
 | `NOT_FOUND`        | `accept`, `revoke`                             | No invite has this token (never issued, mistyped, or already deleted by `prune`)                                                                                       | Show "invalid link"; `peek` and `getByToken` return `null` for the same case                         |
@@ -347,6 +347,14 @@ the component runs. An error thrown by your `roleValidator` or
 
 - Tokens are 1 to 512 characters (JavaScript string length). The default
   `generateToken` is `crypto.randomUUID()` (36 characters).
+- `resourceRef`, `inviterRef`, `inviteeRef` (on `issue`) and `acceptedBy` (on
+  `accept`) are 1 to 256 characters, counted as UTF-16 code units, i.e.
+  JavaScript `string.length`: an emoji such as `"\u{1F600}"` counts as 2.
+  Longer values throw `INVALID_ARGUMENT` and nothing is written; shorten or
+  hash longer host IDs. Rows stored before 0.2.0 with longer refs stay
+  readable and can still be accepted, revoked, expired and pruned; no call
+  re-checks stored refs, but `issue` rejects a new invite to such a
+  `resourceRef`.
 - New rows store only a SHA-256 digest of the token; older rows keep their raw
   token until `migrateLegacyTokens` or the daily cron hashes it. `issue`
   returns the raw token once; `peek` and `getByToken` echo the token you pass

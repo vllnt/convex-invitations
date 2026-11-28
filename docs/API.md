@@ -79,9 +79,14 @@ Expiry is `opts.expiresAt` if set, else `Date.now() + (opts.ttlMs ?? client ttlM
 the client `ttlMs` defaults to 7 days (`604_800_000` ms). Only the SHA-256
 digest of the token is stored; this is the only time the raw token is returned.
 
+Reference lengths are counted in UTF-16 code units, i.e. JavaScript
+`string.length` (an emoji such as `"\u{1F600}"` counts as 2), and 256 is
+allowed. A rejected `issue` writes no row.
+
 Errors: `INVALID_TOKEN` (generated token empty or longer than 512 characters),
-`INVALID_ARGUMENT` (empty `resourceRef`; `inviterRef` or `inviteeRef` given as
-`""`; `expiresAt` not finite or not after the server time), `DUPLICATE_TOKEN`
+`INVALID_ARGUMENT` (`resourceRef` empty or longer than 256 characters;
+`inviterRef` or `inviteeRef` given as `""` or longer than 256 characters;
+`expiresAt` not finite or not after the server time), `DUPLICATE_TOKEN`
 (another invitation already uses this token). A validator error is thrown
 before the component is called.
 
@@ -96,12 +101,15 @@ opaque `acceptedBy`, and returns the [`InvitationGrant`](#invitationgrant)
 write are one mutation, so two racing accepts have exactly one winner.
 `inviteeRef` is not compared with `acceptedBy`.
 
-Checks, in order: token length (`INVALID_TOKEN`), non-empty `acceptedBy`
-(`INVALID_ARGUMENT`), the invitation exists (`NOT_FOUND`), its state is
+Checks, in order: token length (`INVALID_TOKEN`), `acceptedBy` is 1 to 256
+UTF-16 code units, i.e. JavaScript `string.length` (`INVALID_ARGUMENT`; the
+invite stays `pending`), the invitation exists (`NOT_FOUND`), its state is
 `pending` (`ALREADY_ACCEPTED`, `ALREADY_REVOKED` or `ALREADY_EXPIRED`), and
 `expiresAt` is after the server time (`EXPIRED`). An `EXPIRED` invitation stays
 `pending` in storage, because a throwing mutation rolls back its writes; `peek`
-and `prune` store the `expired` state.
+and `prune` store the `expired` state. The stored `resourceRef`,
+`inviterRef` and `inviteeRef` are not re-checked, so a row stored before 0.2.0
+with a longer ref can still be accepted.
 
 ### `revoke`
 
@@ -286,7 +294,7 @@ Every component error is `ConvexError` with `data: { code, message }`; read
 | Code               | Thrown by                           | Meaning                                                                                                                                                             |
 | ------------------ | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `INVALID_TOKEN`    | `issue`, `accept`, `revoke`, `peek` | Token length is not 1 to 512 characters. `getByToken` returns `null` instead.                                                                                       |
-| `INVALID_ARGUMENT` | `issue`, `accept`, `prune`          | Empty `resourceRef`/`inviterRef`/`inviteeRef`/`acceptedBy`; `expiresAt` not finite or not in the future (so a zero, negative or `NaN` `ttlMs`); `NaN` `before`/`retentionBefore`. |
+| `INVALID_ARGUMENT` | `issue`, `accept`, `prune`          | `resourceRef`/`inviterRef`/`inviteeRef`/`acceptedBy` empty or longer than 256 UTF-16 code units (`string.length`); `expiresAt` not finite or not in the future (so a zero, negative or `NaN` `ttlMs`); `NaN` `before`/`retentionBefore`. |
 | `INVALID_BATCH`    | `migrateLegacyTokens`, `prune`      | `batch` is not an integer from 1 to 100 (migration) or 1 to 500 (prune).                                                                                            |
 | `DUPLICATE_TOKEN`  | `issue`                             | An invitation with this token already exists.                                                                                                                       |
 | `NOT_FOUND`        | `accept`, `revoke`                  | No invitation has this token.                                                                                                                                       |
