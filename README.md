@@ -3,6 +3,8 @@
 TypeScript Convex component for single-use, expiring invitation links: issue,
 accept once, revoke, expire and prune invites.
 
+![Invitations — @vllnt/convex-invitations](https://raw.githubusercontent.com/vllnt/convex-invitations/main/.github/assets/thumbnail.png)
+
 ## For coding agents
 
 Docs for the installed version are in `node_modules/@vllnt/convex-invitations/docs/`,
