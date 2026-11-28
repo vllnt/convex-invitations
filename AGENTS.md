@@ -133,7 +133,7 @@ partition.
 | Error codes | `docs/API.md` → `## Error codes` table, README `## Errors and fixes` table |
 | `peerDependencies.convex` version | `llms.txt` context line (`convex@^X.Y.Z`), `docs/API.md` Compatibility line, README `## Compatibility` |
 | Lifecycle / state machine | `docs/API.md` mutation sections, Key design decisions above |
-| Shipped files (`package.json` `files`, `llms.txt` links) | `pnpm test:package` (also run by `pnpm lint`) and the `publish.yml` `paths` filter |
+| Shipped files (`package.json` `files`, `llms.txt` links) | `pnpm test:package` (also run by `pnpm lint`) |
 | Any change | `pnpm generate:llms` to validate the `llms.txt` index (heading and local links) |
 | README, `docs/API.md`, `llms.txt`, public exports, error codes | `pnpm test:package`: the docs contract in `scripts/check-documentation.mjs` (sections, API rows, error codes, links) and the README examples, type-checked and run on the packed package |
 
