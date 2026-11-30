@@ -379,8 +379,15 @@ the component runs. An error thrown by your `roleValidator` or
   older than that, so copy anything you must keep longer into your own table.
 - Calling `prune` yourself does not change the built-in cron, which runs every
   24 hours with batch 200 and the default cutoffs. Each pass deletes and
-  expires at most `batch` rows and schedules another pass when it used the whole
-  batch. `prune` returns the count of the first pass only.
+  expires at most `batch` rows, and stops early once those rows reach about
+  4 MiB, so large `role` or `payload` values never push a pass over Convex's
+  per-transaction read or write limits. It schedules another pass when it used
+  the whole batch or that byte budget, until no matching row is left.
+  `prune` returns the count of the first pass only. With rows under about
+  20 KB on average (4 MiB / 200) at batch 200, passes are the same as before
+  this limit; with larger rows a pass handles fewer rows, so a direct call can
+  return a smaller first-pass count and more scheduled passes do the rest. The
+  rows finally deleted or expired are the same.
 - `prune` `batch` is an integer from 1 to 500 (default 200).
   `migrateLegacyTokens` `batch` is an integer from 1 to 100 (default 50).
   `before` and `retentionBefore` accept `Infinity` but not `NaN`.
@@ -389,13 +396,10 @@ the component runs. An error thrown by your `roleValidator` or
 - `role` and `payload` are stored as any Convex value. Your validators run on
   write and on every read, so a validator that rejects older stored values
   makes those reads throw.
-- `role` and `payload` have no size cap, but keep them small (a few KB). Each
-  `prune` pass reads up to `batch` whole invites in one transaction (200 for
-  the built-in cron), so large rows can push a pass over Convex's
-  per-transaction read limit; then the pass throws, and the cron fails the
-  same way every day. Store large data in your own table and put its ID in
-  `payload`. If invites are already large, call `prune` with a smaller
-  `batch` from your own scheduler.
+- `role` and `payload` have no size cap of their own (Convex limits a whole
+  document to 1 MiB). Large values are safe for `prune` (see above), but each
+  read returns them in full, so for large data prefer your own table and put
+  its ID in `payload`.
 - `accept` returns the grant; it writes nothing in your tables. Call it from a
   mutation and apply the grant in that same mutation. Called from an action,
   the accept and your write are separate transactions.
