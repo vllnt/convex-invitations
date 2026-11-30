@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Docs: README Limits and gotchas and `docs/API.md` say to keep `role` and
+  `payload` small. Each `prune` pass reads up to `batch` whole invites (200 for
+  the built-in cron), so large rows can make every pass hit Convex's read limit
+  and the daily cron fail. No runtime change.
+
 ## [0.2.0] - 2026-11-28
 
 ### Changed
