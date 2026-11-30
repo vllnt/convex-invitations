@@ -1,6 +1,6 @@
 {
   "name": "@vllnt/convex-invitations",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "TypeScript Convex component for single-use, expiring invitation links: issue, accept once, revoke, expire and prune invites.",
   "license": "MIT",
   "type": "module",
