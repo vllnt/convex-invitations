@@ -191,6 +191,10 @@ One pass, oldest first, touches at most `batch` rows:
 2. With the remaining budget, sets `pending` invitations whose
    `expiresAt < before` to `expired`.
 
+Each pass reads up to `batch` whole invites, `role` and `payload` included, in
+one transaction. With large rows, lower `batch` so a pass stays under Convex's
+per-transaction read limit; the built-in cron always uses 200.
+
 Deleting before expiring means a row expired in this pass is deleted in a later
 pass, not twice in one. If the pass touched `batch` rows, it schedules another
 pass with the same cutoffs. Returns the count of the first pass. Calling it does

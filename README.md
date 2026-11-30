@@ -389,6 +389,13 @@ the component runs. An error thrown by your `roleValidator` or
 - `role` and `payload` are stored as any Convex value. Your validators run on
   write and on every read, so a validator that rejects older stored values
   makes those reads throw.
+- `role` and `payload` have no size cap, but keep them small (a few KB). Each
+  `prune` pass reads up to `batch` whole invites in one transaction (200 for
+  the built-in cron), so large rows can push a pass over Convex's
+  per-transaction read limit; then the pass throws, and the cron fails the
+  same way every day. Store large data in your own table and put its ID in
+  `payload`. If invites are already large, call `prune` with a smaller
+  `batch` from your own scheduler.
 - `accept` returns the grant; it writes nothing in your tables. Call it from a
   mutation and apply the grant in that same mutation. Called from an action,
   the accept and your write are separate transactions.
