@@ -16,6 +16,9 @@ All notable changes to this project are documented here. The format is based on
   passes are the same as before; larger rows take more, smaller passes, so a
   direct `prune` call can return a smaller first-pass count, and the same rows
   are deleted or expired in the end.
+- Privacy check: same result on macOS as on Linux (unsupported pattern forms are
+  refused instead of silently missing); scripts run on macOS bash 3.2; CI fails
+  red on an invalid private-pattern secret line.
 
 ## [0.2.0] - 2026-11-28
 
