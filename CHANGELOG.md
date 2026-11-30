@@ -9,10 +9,13 @@ All notable changes to this project are documented here. The format is based on
 ### Fixed
 
 - `prune` no longer fails when invites carry large `role` or `payload` values.
-  Each pass now also stops once the rows it took reach about 4 MiB and
+  Each pass now also stops once the rows it handled reach about 4 MiB and
   schedules the next pass, so it stays under Convex's per-transaction read and
   write limits and the daily cron removes every expired row over several
-  passes. Passes over small rows behave as before.
+  passes. With rows averaging under about 20 KB (4 MiB / 200) at batch 200,
+  passes are the same as before; larger rows take more, smaller passes, so a
+  direct `prune` call can return a smaller first-pass count, and the same rows
+  are deleted or expired in the end.
 
 ## [0.2.0] - 2026-11-28
 

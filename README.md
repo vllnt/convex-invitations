@@ -383,7 +383,11 @@ the component runs. An error thrown by your `roleValidator` or
   4 MiB, so large `role` or `payload` values never push a pass over Convex's
   per-transaction read or write limits. It schedules another pass when it used
   the whole batch or that byte budget, until no matching row is left.
-  `prune` returns the count of the first pass only.
+  `prune` returns the count of the first pass only. With rows under about
+  20 KB on average (4 MiB / 200) at batch 200, passes are the same as before
+  this limit; with larger rows a pass handles fewer rows, so a direct call can
+  return a smaller first-pass count and more scheduled passes do the rest. The
+  rows finally deleted or expired are the same.
 - `prune` `batch` is an integer from 1 to 500 (default 200).
   `migrateLegacyTokens` `batch` is an integer from 1 to 100 (default 50).
   `before` and `retentionBefore` accept `Infinity` but not `NaN`.

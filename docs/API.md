@@ -191,11 +191,14 @@ One pass, oldest first, touches at most `batch` rows:
 2. With the remaining budget, sets `pending` invitations whose
    `expiresAt < before` to `expired`.
 
-A pass also stops early once the rows it took reach about 4 MiB (`role` and
+A pass also stops early once the rows it handled reach about 4 MiB (`role` and
 `payload` included), so large rows never push it over Convex's per-transaction
 read or write limits; it then counts as full and schedules the next pass. A
 single row is at most 1 MiB, so every pass handles at least one row and every
-matching row is eventually handled.
+matching row is eventually handled. Rows averaging under `4 MiB / batch`
+(about 20 KB at batch 200) give the same passes as before this limit; larger
+rows give smaller passes, so the first-pass count can be smaller and more
+scheduled passes do the rest, with the same rows deleted or expired in the end.
 
 Deleting before expiring means a row expired in this pass is deleted in a later
 pass, not twice in one. If the pass touched `batch` rows or reached the byte

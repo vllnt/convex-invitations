@@ -276,16 +276,21 @@ export const peek = mutation({
   },
 });
 
+/** Convex's limit on the size of one document. */
+const MAX_DOCUMENT_BYTES = 1024 * 1024;
+
 /**
- * Bytes of invites one `prune` pass reads before it stops early. A pass reads
- * each row once and deletes or rewrites it, so it reads and writes at most this
- * budget plus one row (at most 1 MiB, Convex's document limit): well under
- * Convex's per-transaction read and write limits, whatever the size of `role`
- * and `payload`.
+ * Bytes of invites one `prune` pass handles before it stops early. Each read
+ * asks for at most as many rows as fit in the remaining budget at
+ * `MAX_DOCUMENT_BYTES` each (at least one), so a pass reads at most this budget
+ * plus one row through its queries, whatever the backend prefetches. Deleting
+ * or patching a row reads it again, so the pass reads at most twice that
+ * (10 MiB) and writes about that much: under Convex's 16 MiB per-transaction
+ * limits, whatever the size of `role` and `payload`.
  */
 const PRUNE_BYTE_BUDGET = 4 * 1024 * 1024;
 
-/** Rows and bytes one `prune` pass has taken so far, against its budget. */
+/** Rows and bytes one `prune` pass has handled so far, against its budget. */
 interface PrunePass {
   batch: number;
   rows: number;
@@ -297,22 +302,27 @@ function isFull(pass: PrunePass): boolean {
 }
 
 /**
- * Read rows from `query` one at a time until the pass is full (`batch` rows or
- * `PRUNE_BYTE_BUDGET` bytes), counting each row's stored size.
+ * Handle rows oldest first until the pass is full (`batch` rows or
+ * `PRUNE_BYTE_BUDGET` bytes) or no row is left. `take(n)` reads the next `n`
+ * rows of the sweep's range; `apply` must move each row out of that range
+ * (delete it or change its state), so the next `take` reads new rows.
  */
-async function takeWithinBudget(
-  query: AsyncIterable<Doc<"invitations">>,
+async function sweep(
   pass: PrunePass,
-): Promise<Doc<"invitations">[]> {
-  const rows: Doc<"invitations">[] = [];
-  if (isFull(pass)) return rows;
-  for await (const row of query) {
-    rows.push(row);
-    pass.rows += 1;
-    pass.bytes += getDocumentSize(row);
-    if (isFull(pass)) break;
+  take: (n: number) => Promise<Doc<"invitations">[]>,
+  apply: (row: Doc<"invitations">) => Promise<void>,
+): Promise<void> {
+  while (!isFull(pass)) {
+    const fits = Math.floor((PRUNE_BYTE_BUDGET - pass.bytes) / MAX_DOCUMENT_BYTES);
+    const n = Math.min(pass.batch - pass.rows, Math.max(1, fits));
+    const rows = await take(n);
+    for (const row of rows) {
+      await apply(row);
+      pass.rows += 1;
+      pass.bytes += getDocumentSize(row);
+    }
+    if (rows.length < n) return;
   }
-  return rows;
 }
 
 /**
@@ -328,16 +338,15 @@ async function takeWithinBudget(
  * for the NEXT pass (where `createdAt < retentionBefore` still holds), so each
  * invite is touched once per pass.
  *
- * A pass also stops early once the rows it took reach `PRUNE_BYTE_BUDGET`
+ * A pass also stops early once the rows it handled reach `PRUNE_BYTE_BUDGET`
  * bytes, so large `role` or `payload` values never push it over Convex's
  * per-transaction read or write limits.
  *
  * `before` and `retentionBefore` default to the server clock. If a full batch
  * (or the byte budget) was used there may be more, so the sweep
  * self-reschedules through `ctx.scheduler` until a short pass signals the tail
- * is clean. Idempotent —
- * only ever deletes already-terminal, past-retention rows and expires
- * already-stale pending invites. Returns the total touched (deleted + expired)
+ * is clean. Idempotent — only ever deletes already-terminal, past-retention
+ * rows and expires already-stale pending invites. Returns the total touched (deleted + expired)
  * in this pass. The built-in daily cron drives this automatically.
  */
 export const prune = mutation({
@@ -362,48 +371,56 @@ export const prune = mutation({
 
     // Retention sweep: the three terminal states, queried explicitly (no
     // query-in-loop), each consuming whatever row and byte budget the earlier
-    // passes left.
+    // sweeps left.
     const pass: PrunePass = { batch: args.batch, rows: 0, bytes: 0 };
-    const accepted = await takeWithinBudget(
-      ctx.db
-        .query("invitations")
-        .withIndex("by_state_created", (q) =>
-          q.eq("state", "accepted").lt("createdAt", retentionBefore),
-        ),
+    const remove = (row: Doc<"invitations">) =>
+      ctx.db.delete("invitations", row._id);
+    await sweep(
       pass,
+      (n) =>
+        ctx.db
+          .query("invitations")
+          .withIndex("by_state_created", (q) =>
+            q.eq("state", "accepted").lt("createdAt", retentionBefore),
+          )
+          .take(n),
+      remove,
     );
-    const revoked = await takeWithinBudget(
-      ctx.db
-        .query("invitations")
-        .withIndex("by_state_created", (q) =>
-          q.eq("state", "revoked").lt("createdAt", retentionBefore),
-        ),
+    await sweep(
       pass,
+      (n) =>
+        ctx.db
+          .query("invitations")
+          .withIndex("by_state_created", (q) =>
+            q.eq("state", "revoked").lt("createdAt", retentionBefore),
+          )
+          .take(n),
+      remove,
     );
-    const expired = await takeWithinBudget(
-      ctx.db
-        .query("invitations")
-        .withIndex("by_state_created", (q) =>
-          q.eq("state", "expired").lt("createdAt", retentionBefore),
-        ),
+    await sweep(
       pass,
+      (n) =>
+        ctx.db
+          .query("invitations")
+          .withIndex("by_state_created", (q) =>
+            q.eq("state", "expired").lt("createdAt", retentionBefore),
+          )
+          .take(n),
+      remove,
     );
-    for (const row of [...accepted, ...revoked, ...expired]) {
-      await ctx.db.delete("invitations", row._id);
-    }
 
     // TTL sweep: flip stale pending invites with the remaining budget.
-    const stale = await takeWithinBudget(
-      ctx.db
-        .query("invitations")
-        .withIndex("by_state_expires", (q) =>
-          q.eq("state", "pending").lt("expiresAt", before),
-        ),
+    await sweep(
       pass,
+      (n) =>
+        ctx.db
+          .query("invitations")
+          .withIndex("by_state_expires", (q) =>
+            q.eq("state", "pending").lt("expiresAt", before),
+          )
+          .take(n),
+      (row) => ctx.db.patch("invitations", row._id, { state: "expired" }),
     );
-    for (const row of stale) {
-      await ctx.db.patch("invitations", row._id, { state: "expired" });
-    }
 
     if (isFull(pass)) {
       await ctx.scheduler.runAfter(0, api.mutations.prune, {
