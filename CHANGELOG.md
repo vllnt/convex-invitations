@@ -8,10 +8,11 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
-- Docs: README Limits and gotchas and `docs/API.md` say to keep `role` and
-  `payload` small. Each `prune` pass reads up to `batch` whole invites (200 for
-  the built-in cron), so large rows can make every pass hit Convex's read limit
-  and the daily cron fail. No runtime change.
+- `prune` no longer fails when invites carry large `role` or `payload` values.
+  Each pass now also stops once the rows it took reach about 4 MiB and
+  schedules the next pass, so it stays under Convex's per-transaction read and
+  write limits and the daily cron removes every expired row over several
+  passes. Passes over small rows behave as before.
 
 ## [0.2.0] - 2026-11-28
 

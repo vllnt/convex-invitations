@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api.js";
 import schema from "./schema.js";
 import { tokenDigest } from "./token.js";
@@ -262,5 +262,85 @@ describe("rows stored before the cap with longer references", () => {
         issueArgs({ token: "new", resourceRef: long }),
       ),
     );
+  });
+});
+
+describe("prune with large rows", () => {
+  // 60 rows of about 300 KB hold about 18 MB, more than Convex's 16 MiB read
+  // and write limits for one transaction, but still fewer rows than one batch.
+  const rows = 60;
+  const payload = { blob: "x".repeat(300_000) };
+
+  function limitedSetup() {
+    return convexTest({ schema, modules, transactionLimits: true });
+  }
+
+  async function seedLarge(
+    t: ReturnType<typeof limitedSetup>,
+    state: "pending" | "accepted",
+  ) {
+    const createdAt = Date.now() - 1000;
+    // Seed a few rows per transaction so the seeding stays under the limits.
+    for (let start = 0; start < rows; start += 10) {
+      await t.run(async (ctx) => {
+        for (let index = start; index < start + 10; index++) {
+          await ctx.db.insert("invitations", {
+            tokenHash: await tokenDigest(`large-${index}`),
+            resourceRef: "org",
+            payload,
+            state,
+            createdAt,
+            expiresAt: createdAt + 1,
+          });
+        }
+      });
+    }
+  }
+
+  // Read the table a page at a time: all rows at once exceed the read limit.
+  async function states(t: ReturnType<typeof limitedSetup>) {
+    const found: string[] = [];
+    let cursor: string | null = null;
+    for (;;) {
+      const page = await t.run((ctx) =>
+        ctx.db.query("invitations").paginate({ numItems: 10, cursor }),
+      );
+      found.push(...page.page.map((row) => row.state));
+      if (page.isDone) return found;
+      cursor = page.continueCursor;
+    }
+  }
+
+  test("deletes every terminal row past retention, over several passes", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = limitedSetup();
+      await seedLarge(t, "accepted");
+      const first = await t.mutation(api.mutations.prune, {
+        retentionBefore: Date.now(),
+        batch: 200,
+      });
+      expect(first).toBeGreaterThan(0);
+      expect(first).toBeLessThan(rows);
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      expect(await states(t)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("expires every stale pending row, over several passes", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = limitedSetup();
+      await seedLarge(t, "pending");
+      const first = await t.mutation(api.mutations.prune, { batch: 200 });
+      expect(first).toBeGreaterThan(0);
+      expect(first).toBeLessThan(rows);
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      expect(await states(t)).toEqual(Array(rows).fill("expired"));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

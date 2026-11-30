@@ -109,7 +109,8 @@ partition.
 
 - **Bounded prune, retention-before-TTL ordering:** `prune` deletes terminal invites past retention
   FIRST, then flips stale pendings to `expired` — so a row flipped this pass is not also deleted this
-  pass (double-count); it is deleted next pass. Bounded per `batch`, self-reschedules via
+  pass (double-count); it is deleted next pass. Bounded per `batch` and by a 4 MiB byte budget
+  (so large `role`/`payload` rows stay under Convex's transaction limits), self-reschedules via
   `ctx.scheduler`. Idempotent; the built-in daily cron drives it. Default TTL 7 days, retention 30 days.
 
 - **Backend-only (no `./react` entry):** an invite-management surface is an ordinary reactive
