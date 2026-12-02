@@ -391,15 +391,19 @@ the component runs. An error thrown by your `roleValidator` or
 - `prune` `batch` is an integer from 1 to 500 (default 200).
   `migrateLegacyTokens` `batch` is an integer from 1 to 100 (default 50).
   `before` and `retentionBefore` accept `Infinity` but not `NaN`.
+- `migrateLegacyTokens` and its daily cron use the same 4 MiB byte budget as
+  `prune`: a pass migrates at most `batch` rows, stops early once those rows
+  reach about 4 MiB, and schedules another pass, so every legacy row is
+  hashed in the end. It returns the count of the first pass only.
 - List pages are ordered oldest first by `createdAt`. Page size comes from
   `paginationOpts.numItems`; the component adds no limit of its own.
 - `role` and `payload` are stored as any Convex value. Your validators run on
   write and on every read, so a validator that rejects older stored values
   makes those reads throw.
 - `role` and `payload` have no size cap of their own (Convex limits a whole
-  document to 1 MiB). Large values are safe for `prune` (see above), but each
-  read returns them in full, so for large data prefer your own table and put
-  its ID in `payload`.
+  document to 1 MiB). Large values are safe for `prune` and
+  `migrateLegacyTokens` (see above), but each read returns them in full, so
+  for large data prefer your own table and put its ID in `payload`.
 - `accept` returns the grant; it writes nothing in your tables. Call it from a
   mutation and apply the grant in that same mutation. Called from an action,
   the accept and your write are separate transactions.

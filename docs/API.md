@@ -169,8 +169,10 @@ Mutation. `migrateLegacyTokens(ctx, batch?: number): Promise<number>`
 
 Replaces the raw `token` stored on rows written before hashed storage with its
 SHA-256 digest, up to `batch` rows per pass (default 50, integer from 1 to 100,
-else `INVALID_BATCH`). A full batch schedules another pass. Returns the count
-of the first pass only. The built-in daily cron also runs it, and a legacy row
+else `INVALID_BATCH`). A pass also stops early once the rows it migrated reach
+about 4 MiB, the same byte budget as `prune`, so large `role` or `payload`
+values stay under Convex's per-transaction limits. A full batch or byte budget
+schedules another pass. Returns the count of the first pass only. The built-in daily cron also runs it, and a legacy row
 found by `peek`, or by an `accept` or `revoke` that succeeds, is migrated then. Lookups by token keep
 working during the migration.
 
