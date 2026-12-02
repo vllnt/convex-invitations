@@ -20,7 +20,9 @@ All notable changes to this project are documented here. The format is based on
   large `role` or `payload` values. A pass now uses the same 4 MiB byte budget
   as `prune` and schedules the next pass, so every raw token is hashed in the
   end. With rows averaging under about 80 KB (4 MiB / 50) at the default batch,
-  passes are the same as before; larger rows take more, smaller passes.
+  passes are the same as before; larger rows take more, smaller passes, so a
+  direct `migrateLegacyTokens` call can return a smaller first-pass count, and
+  every row is still hashed in the end.
 
 Internal: the privacy check gives the same result on macOS as on Linux (unsupported pattern forms
 are refused instead of silently missing); scripts run on macOS bash 3.2; CI fails red on an
