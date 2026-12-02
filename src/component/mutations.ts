@@ -85,7 +85,11 @@ export const issue = mutation({
   },
 });
 
-/** Migrate raw pre-upgrade bearer tokens to SHA-256 digests in bounded batches. */
+/**
+ * Migrate raw pre-upgrade bearer tokens to SHA-256 digests in bounded batches.
+ * Like `prune`, a pass stops at `batch` rows or `PRUNE_BYTE_BUDGET` bytes,
+ * whichever comes first, and a full pass schedules the next one.
+ */
 export const migrateLegacyTokens = mutation({
   args: { batch: v.optional(v.number()) },
   returns: v.number(),
@@ -103,28 +107,36 @@ export const migrateLegacyTokens = mutation({
       });
     }
 
-    const emptyToken = await ctx.db
-      .query("invitations")
-      .withIndex("by_token", (q) => q.eq("token", ""))
-      .unique();
-    const remaining = batch - (emptyToken === null ? 0 : 1);
-    const nonempty =
-      remaining === 0
-        ? []
-        : await ctx.db
-            .query("invitations")
-            .withIndex("by_token", (q) => q.gt("token", ""))
-            .take(remaining);
-    const legacy = emptyToken === null ? nonempty : [emptyToken, ...nonempty];
-    for (const invite of legacy) {
-      // Both index ranges above select rows whose optional raw token is defined.
+    // Migrating a row clears its raw token, which moves it out of both
+    // `by_token` ranges below, so each read returns rows not yet migrated.
+    const pass: PrunePass = { batch, rows: 0, bytes: 0 };
+    const migrate = async (invite: Doc<"invitations">) => {
+      // Both index ranges select rows whose optional raw token is defined.
       const token = invite.token as string;
       await migrateLegacyToken(ctx.db, invite, await tokenDigest(token));
-    }
-    if (legacy.length === batch) {
+    };
+    await sweep(
+      pass,
+      (n) =>
+        ctx.db
+          .query("invitations")
+          .withIndex("by_token", (q) => q.eq("token", ""))
+          .take(n),
+      migrate,
+    );
+    await sweep(
+      pass,
+      (n) =>
+        ctx.db
+          .query("invitations")
+          .withIndex("by_token", (q) => q.gt("token", ""))
+          .take(n),
+      migrate,
+    );
+    if (isFull(pass)) {
       await ctx.scheduler.runAfter(0, api.mutations.migrateLegacyTokens, { batch });
     }
-    return legacy.length;
+    return pass.rows;
   },
 });
 
@@ -280,17 +292,17 @@ export const peek = mutation({
 const MAX_DOCUMENT_BYTES = 1024 * 1024;
 
 /**
- * Bytes of invites one `prune` pass handles before it stops early. Each read
- * asks for at most as many rows as fit in the remaining budget at
- * `MAX_DOCUMENT_BYTES` each (at least one), so a pass reads at most this budget
- * plus one row through its queries, whatever the backend prefetches. Deleting
- * or patching a row reads it again, so the pass reads at most twice that
- * (10 MiB) and writes about that much: under Convex's 16 MiB per-transaction
- * limits, whatever the size of `role` and `payload`.
+ * Bytes of invites one `prune` or `migrateLegacyTokens` pass handles before it
+ * stops early. Each read asks for at most as many rows as fit in the remaining
+ * budget at `MAX_DOCUMENT_BYTES` each (at least one), so a pass reads at most
+ * this budget plus one row through its queries, whatever the backend
+ * prefetches. Deleting or patching a row reads it again, so the pass reads at
+ * most twice that (10 MiB) and writes about that much: under Convex's 16 MiB
+ * per-transaction limits, whatever the size of `role` and `payload`.
  */
 const PRUNE_BYTE_BUDGET = 4 * 1024 * 1024;
 
-/** Rows and bytes one `prune` pass has handled so far, against its budget. */
+/** Rows and bytes one `prune` or `migrateLegacyTokens` pass has handled, against its budget. */
 interface PrunePass {
   batch: number;
   rows: number;
@@ -302,10 +314,11 @@ function isFull(pass: PrunePass): boolean {
 }
 
 /**
- * Handle rows oldest first until the pass is full (`batch` rows or
+ * Handle rows in index order until the pass is full (`batch` rows or
  * `PRUNE_BYTE_BUDGET` bytes) or no row is left. `take(n)` reads the next `n`
  * rows of the sweep's range; `apply` must move each row out of that range
- * (delete it or change its state), so the next `take` reads new rows.
+ * (delete it, change its state, or clear its raw token), so the next `take`
+ * reads new rows.
  */
 async function sweep(
   pass: PrunePass,

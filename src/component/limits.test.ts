@@ -3,6 +3,7 @@ import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
 import { describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api.js";
+import type { Doc } from "./_generated/dataModel.js";
 import schema from "./schema.js";
 import { tokenDigest } from "./token.js";
 
@@ -265,7 +266,7 @@ describe("rows stored before the cap with longer references", () => {
   });
 });
 
-describe("prune with large rows", () => {
+describe("daily sweeps with large rows", () => {
   // 60 rows of about 300 KB hold about 18 MB, more than Convex's 16 MiB read
   // and write limits for one transaction, but still fewer rows than one batch.
   const rows = 60;
@@ -300,17 +301,21 @@ describe("prune with large rows", () => {
   }
 
   // Read the table a page at a time: all rows at once exceed the read limit.
-  async function states(t: ReturnType<typeof limitedSetup>) {
-    const found: string[] = [];
+  async function allRows(t: ReturnType<typeof limitedSetup>) {
+    const found: Doc<"invitations">[] = [];
     let cursor: string | null = null;
     for (;;) {
       const page = await t.run((ctx) =>
         ctx.db.query("invitations").paginate({ numItems: 10, cursor }),
       );
-      found.push(...page.page.map((row) => row.state));
+      found.push(...page.page);
       if (page.isDone) return found;
       cursor = page.continueCursor;
     }
+  }
+
+  async function states(t: ReturnType<typeof limitedSetup>) {
+    return (await allRows(t)).map((row) => row.state);
   }
 
   test("deletes every terminal row past retention, over several passes", async () => {
@@ -359,6 +364,43 @@ describe("prune with large rows", () => {
       expect(first).toBeLessThan(20);
       await t.finishAllScheduledFunctions(vi.runAllTimers);
       expect(await states(t)).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("migrateLegacyTokens hashes every large legacy row, over several passes", async () => {
+    vi.useFakeTimers();
+    try {
+      const t = limitedSetup();
+      // 50 rows (the cron's default batch) of about 400 KB hold about 20 MB.
+      const count = 50;
+      const payload = { blob: "x".repeat(400_000) };
+      for (let start = 0; start < count; start += 10) {
+        await t.run(async (ctx) => {
+          for (let index = start; index < start + 10; index++) {
+            await ctx.db.insert("invitations", {
+              token: `legacy-${index}`,
+              resourceRef: "org",
+              payload,
+              state: "pending",
+              createdAt: Date.now(),
+              expiresAt: Date.now() + 60_000,
+            });
+          }
+        });
+      }
+      // The same call the daily cron makes.
+      const first = await t.mutation(api.mutations.migrateLegacyTokens, {});
+      expect(first).toBeGreaterThan(0);
+      expect(first).toBeLessThan(count);
+      await t.finishAllScheduledFunctions(vi.runAllTimers);
+      const stored = await allRows(t);
+      expect(stored.map((row) => row.token)).toEqual(Array(count).fill(undefined));
+      const expected = await Promise.all(
+        Array.from({ length: count }, (_, index) => tokenDigest(`legacy-${index}`)),
+      );
+      expect(stored.map((row) => row.tokenHash).sort()).toEqual(expected.sort());
     } finally {
       vi.useRealTimers();
     }
