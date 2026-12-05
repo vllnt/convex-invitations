@@ -203,7 +203,9 @@ export const openInvites = query({
       continueCursor: result.continueCursor,
       isDone: result.isDone,
       page: result.page.map((invite) => ({
-        inviteeRef: invite.inviteeRef,
+        ...(invite.inviteeRef === undefined
+          ? {}
+          : { inviteeRef: invite.inviteeRef }),
         expiresAt: invite.expiresAt,
       })),
     };
