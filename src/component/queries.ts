@@ -1,7 +1,6 @@
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 
-import type { Doc } from "./_generated/dataModel.js";
 import { query } from "./_generated/server.js";
 import { withLegacyTokenFallback } from "./legacyToken.js";
 import { isValidToken, tokenDigest } from "./token.js";
@@ -10,29 +9,7 @@ import {
   invitationState,
   invitationView,
 } from "./validators.js";
-
-/** Project a stored invitation row to its public view (drops internal fields). */
-function metadataView(invite: Doc<"invitations">) {
-  const { acceptedAt, acceptedBy, createdAt, expiresAt, inviteeRef } = invite;
-  const { inviterRef, payload, resourceRef, revokedAt, role, state } = invite;
-  return {
-    ...(acceptedAt === undefined ? {} : { acceptedAt }),
-    ...(acceptedBy === undefined ? {} : { acceptedBy }),
-    createdAt,
-    expiresAt,
-    ...(inviteeRef === undefined ? {} : { inviteeRef }),
-    ...(inviterRef === undefined ? {} : { inviterRef }),
-    ...(payload === undefined ? {} : { payload }),
-    resourceRef,
-    ...(revokedAt === undefined ? {} : { revokedAt }),
-    ...(role === undefined ? {} : { role }),
-    state,
-  };
-}
-
-function view(invite: Doc<"invitations">, token: string) {
-  return { ...metadataView(invite), token };
-}
+import { metadataView, view } from "./validators.js";
 
 /**
  * The current view of one invitation by its `token`, or `null` if no such

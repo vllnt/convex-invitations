@@ -1,4 +1,6 @@
-import { v } from "convex/values";
+import { type Infer, v } from "convex/values";
+
+import type { Doc } from "./_generated/dataModel.js";
 
 /**
  * Opaque host-owned data stored on an invitation — its `role` and its
@@ -59,3 +61,31 @@ export const invitationView = v.object({
   state: invitationState,
   token: v.string(),
 });
+
+/** Project a stored invitation row to its public view (drops internal fields). */
+export function metadataView(
+  invite: Doc<"invitations">,
+): Infer<typeof invitationMetadataView> {
+  const { acceptedAt, acceptedBy, createdAt, expiresAt, inviteeRef } = invite;
+  const { inviterRef, payload, resourceRef, revokedAt, role, state } = invite;
+  return {
+    ...(acceptedAt === undefined ? {} : { acceptedAt }),
+    ...(acceptedBy === undefined ? {} : { acceptedBy }),
+    createdAt,
+    expiresAt,
+    ...(inviteeRef === undefined ? {} : { inviteeRef }),
+    ...(inviterRef === undefined ? {} : { inviterRef }),
+    ...(payload === undefined ? {} : { payload }),
+    resourceRef,
+    ...(revokedAt === undefined ? {} : { revokedAt }),
+    ...(role === undefined ? {} : { role }),
+    state,
+  };
+}
+
+export function view(
+  invite: Doc<"invitations">,
+  token: string,
+): Infer<typeof invitationView> {
+  return { ...metadataView(invite), token };
+}

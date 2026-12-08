@@ -10,6 +10,7 @@ import { requireFiniteTime, requireNotNaN, requireRef } from "./guards.js";
 import { migrateLegacyToken, withLegacyTokenFallback } from "./legacyToken.js";
 import { tokenDigest, validateToken } from "./token.js";
 import { invitationView, jsonValue } from "./validators.js";
+import { view } from "./validators.js";
 
 const DEFAULT_MIGRATION_BATCH = 50;
 const MAX_MIGRATION_BATCH = 100;
@@ -490,15 +491,3 @@ export const prune = mutation({
   },
   returns: v.number(),
 });
-
-/** Project a stored invitation row to its public view (drops internal fields). */
-function view(invite: Invite, token: string) {
-  const {
-    _creationTime: _created,
-    _id: _identifier,
-    token: _legacyToken,
-    tokenHash: _tokenHash,
-    ...fields
-  } = invite;
-  return { ...fields, token };
-}

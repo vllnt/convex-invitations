@@ -131,6 +131,14 @@ type RunMutationCtx = {
   ): Promise<FunctionReturnType<TMutation>>;
 };
 
+/** `createdAt` then `expiresAt`, spread after `state` so a view keeps its runtime key order. */
+function lifetime(raw: { createdAt: number; expiresAt: number }): {
+  createdAt: number;
+  expiresAt: number;
+} {
+  return { createdAt: raw.createdAt, expiresAt: raw.expiresAt };
+}
+
 /**
  * Consumer-facing client for the invitation flow — issue → accept → expire. A
  * host mutation `issue`s an invitation to an opaque `resourceRef` (an org, a
@@ -198,21 +206,21 @@ export class Invitations<TRole = unknown, TPayload = unknown> {
     return parser(value);
   }
 
+  /** Projects a raw row; the key order is what callers see (Object.keys, JSON), kept as released. */
   private metadata(raw: RawMetadata): InvitationMetadata<TRole, TPayload> {
     const role = this.parse(raw.role, this.roleValidator);
     const payload = this.parse(raw.payload, this.payloadValidator);
     return {
+      resourceRef: raw.resourceRef,
+      ...(role === undefined ? {} : { role }),
+      ...(raw.inviterRef === undefined ? {} : { inviterRef: raw.inviterRef }),
+      ...(raw.inviteeRef === undefined ? {} : { inviteeRef: raw.inviteeRef }),
+      ...(payload === undefined ? {} : { payload }),
+      state: raw.state,
+      ...lifetime(raw),
       ...(raw.acceptedAt === undefined ? {} : { acceptedAt: raw.acceptedAt }),
       ...(raw.acceptedBy === undefined ? {} : { acceptedBy: raw.acceptedBy }),
-      createdAt: raw.createdAt,
-      expiresAt: raw.expiresAt,
-      ...(raw.inviteeRef === undefined ? {} : { inviteeRef: raw.inviteeRef }),
-      ...(raw.inviterRef === undefined ? {} : { inviterRef: raw.inviterRef }),
-      ...(payload === undefined ? {} : { payload }),
-      resourceRef: raw.resourceRef,
       ...(raw.revokedAt === undefined ? {} : { revokedAt: raw.revokedAt }),
-      ...(role === undefined ? {} : { role }),
-      state: raw.state,
     };
   }
 
@@ -226,9 +234,9 @@ export class Invitations<TRole = unknown, TPayload = unknown> {
     const role = this.parse(raw.role, this.roleValidator);
     const payload = this.parse(raw.payload, this.payloadValidator);
     return {
-      ...(payload === undefined ? {} : { payload }),
       resourceRef: raw.resourceRef,
       ...(role === undefined ? {} : { role }),
+      ...(payload === undefined ? {} : { payload }),
     };
   }
 
