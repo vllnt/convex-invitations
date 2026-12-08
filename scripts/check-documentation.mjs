@@ -476,7 +476,7 @@ function checkIdentity(texts, parts, metadata) {
   const title = readme.indexOf("\n");
   const intro = readme
     .slice(title, readme.indexOf("\n## ", title))
-    .replace(
+    .replaceAll(
       /!\[[^\]]*\]\(https:\/\/raw\.githubusercontent\.com\/vllnt\/[^)]+\/\.github\/assets\/thumbnail\.png\)/g,
       "",
     )
@@ -598,24 +598,15 @@ const modulesOf = (examples) =>
     .map((path) => path.slice("convex/".length, -".ts".length));
 
 /**
- * Stub `convex/_generated` files typed from the README examples: `api` and
- * `internal` from the example modules, `components` from their mounts.
- * @param {string} installed @param {{ code: string, path: string }[]} examples
- * @returns {Record<string, string>}
+ * Lines of the stub `convex/_generated/api.ts`.
+ * @param {string} name @param {string[]} modules @param {string[]} mountNames
  */
-export function convexHost(installed, examples) {
-  /** @type {{ name: string }} */
-  const { name } = JSON.parse(
-    readFileSync(join(installed, "package.json"), "utf8"),
-  );
-  const modules = modulesOf(examples);
+function apiStub(name, modules, mountNames) {
   const fields = modules.map(
     (module, index) => `"${module}": typeof m${String(index)};`,
   );
-  const mounts = mountsOf(installed, examples).map(
-    (mount) => `"${mount}": ComponentApi;`,
-  );
-  const api = [
+  const mounts = mountNames.map((mount) => `"${mount}": ComponentApi;`);
+  return [
     `import type { ComponentApi } from "${name}/_generated/component.js";`,
     `import { anyApi, componentsGeneric, type ApiFromModules, type FilterApi, type FunctionReference } from "convex/server";`,
     ...modules.map(
@@ -627,6 +618,20 @@ export function convexHost(installed, examples) {
     `export const internal = anyApi as unknown as FilterApi<FullApi, FunctionReference<any, "internal">>;`,
     `export const components = componentsGeneric() as unknown as { ${mounts.join(" ")} };`,
   ];
+}
+
+/**
+ * Stub `convex/_generated` files typed from the README examples: `api` and
+ * `internal` from the example modules, `components` from their mounts.
+ * @param {string} installed @param {{ code: string, path: string }[]} examples
+ * @returns {Record<string, string>}
+ */
+export function convexHost(installed, examples) {
+  /** @type {{ name: string }} */
+  const { name } = JSON.parse(
+    readFileSync(join(installed, "package.json"), "utf8"),
+  );
+  const api = apiStub(name, modulesOf(examples), mountsOf(installed, examples));
   const stubs = {
     "convex/_generated/api.ts": `${api.join("\n")}\n`,
     "convex/_generated/server.ts": `export { internalMutationGeneric as internalMutation, internalQueryGeneric as internalQuery, mutationGeneric as mutation, queryGeneric as query } from "convex/server";\n`,

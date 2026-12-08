@@ -1,7 +1,9 @@
 import { execFileSync } from "node:child_process";
+import console from "node:console";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
+import process from "node:process";
 
 import {
   checkDocumentation,
@@ -16,14 +18,14 @@ import {
 // every README `ts` example in a stub Convex host, and runs the README test example
 // under Vitest. check-package-contents.sh covers the dist file list after a build.
 
-const REQUIRED = [
+const REQUIRED = new Set([
   "package.json",
   "README.md",
   "LICENSE",
   "CHANGELOG.md",
   "llms.txt",
   "docs/API.md",
-];
+]);
 // Anything else must live under these directories.
 const SHIPPED_DIRECTORY = /^(dist|src)\//;
 const TEST_FILE = /\.(test|spec)\.[^/]+$|(^|\/)__tests__\//;
@@ -31,16 +33,19 @@ const DOCS_DIRECTORY = "node_modules/@vllnt/convex-invitations/docs/";
 const ECOSYSTEM_LINK = "](https://oss.vllnt.com/llms.txt)";
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
-const read = (path) => readFileSync(path, "utf8");
-const pkg = JSON.parse(read("package.json"));
-const repository = pkg.repository.url
+/** @typedef {{ exports: unknown, name: string, packageManager: string, repository: { url: string }, version: string }} Manifest */
+const read = (/** @type {string} */ path) => readFileSync(path, "utf8");
+/** @type {Manifest} */
+const package_ = JSON.parse(read("package.json"));
+const repository = package_.repository.url
   .replace(/^git\+/, "")
   .replace(/\.git$/, "");
-const repositoryPattern = repository.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const repositoryPattern = repository.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const githubFile = new RegExp(
   `^${repositoryPattern}/(?:blob|tree)/[^/]+/([^?#]+)`,
 );
 
+/** @type {[{ files: { path: string }[] }]} */
 const [{ files: entries }] = JSON.parse(
   execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
     encoding: "utf8",
@@ -48,102 +53,143 @@ const [{ files: entries }] = JSON.parse(
   }),
 );
 const packed = new Set(entries.map((entry) => entry.path));
-const failures = [];
 
-for (const path of REQUIRED) {
-  if (!packed.has(path)) failures.push(`missing from the tarball: ${path}`);
-}
-// Every export that points at source must ship, or the import breaks for consumers.
-for (const target of JSON.stringify(pkg.exports).match(/\.\/src\/[^"]+/g) ??
-  []) {
-  if (!packed.has(target.slice(2)))
-    failures.push(`export target missing from the tarball: ${target}`);
-}
-for (const path of packed) {
+/** @param {string} path */
+function pathFailures(path) {
   if (TEST_FILE.test(path))
-    failures.push(`test or spec file in the tarball: ${path}`);
-  else if (!REQUIRED.includes(path) && !SHIPPED_DIRECTORY.test(path)) {
-    failures.push(`file must not ship: ${path}`);
-  }
+    return [`test or spec file in the tarball: ${path}`];
+  return REQUIRED.has(path) || SHIPPED_DIRECTORY.test(path)
+    ? []
+    : [`file must not ship: ${path}`];
 }
 
-// Only inline [text](target) links are checked; neither file uses reference links.
-// Both files ship and are read from node_modules, so a relative link must resolve
-// inside the tarball and a shipped file must not be linked on GitHub (wrong version).
-for (const document of ["llms.txt", "README.md"]) {
-  if (!packed.has(document)) continue;
-  const text = read(document);
-  for (const [, target] of text.matchAll(/\]\(([^)\s]+)\)/g)) {
-    if (target.startsWith("#")) continue;
-    if (SCHEME.test(target)) {
-      const file = githubFile.exec(target)?.[1];
-      if (document === "llms.txt" && file !== undefined && packed.has(file)) {
-        failures.push(
+/** @param {string} document @param {string} target */
+function linkFailures(document, target) {
+  if (target.startsWith("#")) return [];
+  if (SCHEME.test(target)) {
+    const file = githubFile.exec(target)?.[1];
+    return document === "llms.txt" && file !== undefined && packed.has(file)
+      ? [
           `llms.txt links a shipped file by GitHub URL, use a relative link: ${target}`,
-        );
-      }
-      continue;
-    }
-    if (document === "llms.txt" && !target.startsWith("./")) {
-      failures.push(`llms.txt relative links must start with ./: ${target}`);
-    }
-    if (!packed.has(posix.normalize(target.split(/[?#]/)[0]))) {
-      failures.push(
-        `${document} links a file that is not in the tarball: ${target}`,
-      );
-    }
+        ]
+      : [];
   }
-  if (!text.includes(DOCS_DIRECTORY)) {
-    failures.push(
-      `${document} does not say where the bundled docs live: ${DOCS_DIRECTORY}`,
-    );
-  }
+  return [
+    ...(document === "llms.txt" && !target.startsWith("./")
+      ? [`llms.txt relative links must start with ./: ${target}`]
+      : []),
+    ...(packed.has(posix.normalize(String(target.split(/[?#]/)[0])))
+      ? []
+      : [`${document} links a file that is not in the tarball: ${target}`]),
+  ];
 }
-if (packed.has("llms.txt") && !read("llms.txt").includes(ECOSYSTEM_LINK))
-  failures.push(
-    "llms.txt has no Ecosystem link to https://oss.vllnt.com/llms.txt",
-  );
 
-if (failures.length > 0) {
-  console.error(
-    `FAIL package contents (${failures.length}):\n${failures.map((failure) => `  - ${failure}`).join("\n")}`,
-  );
-  process.exit(1);
+// Inline [text](target) links are the ones checked; neither file uses reference
+// links. Both files ship and are read from node_modules, so a relative link must
+// resolve inside the tarball and a shipped file must not be linked on GitHub
+// (wrong version).
+/** @param {string} document */
+function documentFailures(document) {
+  if (!packed.has(document)) return [];
+  const text = read(document);
+  return [
+    ...[...text.matchAll(/\]\(([^)\s]+)\)/g)].flatMap(([, target]) =>
+      linkFailures(document, String(target)),
+    ),
+    ...(text.includes(DOCS_DIRECTORY)
+      ? []
+      : [
+          `${document} does not say where the bundled docs live: ${DOCS_DIRECTORY}`,
+        ]),
+  ];
 }
-console.log(
-  `OK    package contents: ${packed.size} files, required files present, llms.txt and README.md links resolve inside the tarball`,
-);
 
-const root = process.cwd();
-const tarball = `${pkg.name.replace("@", "").replace("/", "-")}-${pkg.version}.tgz`;
-const temporary = mkdtempSync(join(tmpdir(), "invitations-consumer-"));
-const run = (command, arguments_, cwd = temporary) =>
+const failures = [
+  ...[...REQUIRED]
+    .filter((path) => !packed.has(path))
+    .map((path) => `missing from the tarball: ${path}`),
+  // Every export that points at source must ship, or the import breaks for consumers.
+  ...(JSON.stringify(package_.exports).match(/\.\/src\/[^"]+/g) ?? [])
+    .filter((target) => !packed.has(target.slice(2)))
+    .map((target) => `export target missing from the tarball: ${target}`),
+  ...[...packed].flatMap((path) => pathFailures(path)),
+  ...["llms.txt", "README.md"].flatMap((document) =>
+    documentFailures(document),
+  ),
+  ...(packed.has("llms.txt") && !read("llms.txt").includes(ECOSYSTEM_LINK)
+    ? ["llms.txt has no Ecosystem link to https://oss.vllnt.com/llms.txt"]
+    : []),
+];
+
+/**
+ * Runs a command in `cwd` with inherited output.
+ * @param {string} command @param {string[]} arguments_ @param {string} cwd
+ */
+function run(command, arguments_, cwd) {
   execFileSync(command, arguments_, { cwd, stdio: "inherit" });
-const typecheck = (moduleKind, types, files) =>
-  run("pnpm", [
-    "exec",
-    "tsc",
-    "--noEmit",
-    "--strict",
-    "--module",
-    moduleKind,
-    "--moduleResolution",
-    moduleKind === "NodeNext" ? "NodeNext" : "Bundler",
-    "--target",
-    "ES2022",
-    "--types",
-    types,
-    ...files,
-  ]);
-try {
+}
+
+/**
+ * Type-checks `files` in the consumer under the given module setting.
+ * @param {string} cwd @param {{ moduleKind: string, types: string }} setting @param {string[]} files
+ */
+function typecheck(cwd, { moduleKind, types }, files) {
+  run(
+    "pnpm",
+    [
+      "exec",
+      "tsc",
+      "--noEmit",
+      "--strict",
+      "--module",
+      moduleKind,
+      "--moduleResolution",
+      moduleKind === "NodeNext" ? "NodeNext" : "Bundler",
+      "--target",
+      "ES2022",
+      "--types",
+      types,
+      ...files,
+    ],
+    cwd,
+  );
+}
+
+const BUNDLER = { moduleKind: "ESNext", types: "vite/client,node" };
+const NODENEXT = { moduleKind: "NodeNext", types: "node" };
+
+/** Builds and packs the package, then installs it in `temporary`. @param {string} root @param {string} temporary */
+function installConsumer(root, temporary) {
+  const tarball = `${package_.name.replace("@", "").replace("/", "-")}-${package_.version}.tgz`;
   // Lint runs before a build in CI, so build here: the tarball needs dist/.
   run("pnpm", ["build"], root);
   run("pnpm", ["pack", "--pack-destination", temporary], root);
+  writeConsumerManifest(temporary);
+  // The lowest supported convex (the peer range floor) and the test helper's peers.
+  run(
+    "pnpm",
+    [
+      "add",
+      join(temporary, tarball),
+      "convex@1.45.0",
+      "typescript@5.9.3",
+      "convex-test@0.0.56",
+      "vite@8.2.2",
+      "@types/node@22.20.2",
+      "vitest@5.1.1",
+      "@edge-runtime/vm@5.0.0",
+    ],
+    temporary,
+  );
+}
+
+/** The consumer's package.json and pnpm settings. @param {string} temporary */
+function writeConsumerManifest(temporary) {
   writeFileSync(
     join(temporary, "package.json"),
     JSON.stringify({
       // Corepack would otherwise fetch the newest pnpm for this folder; use the repo's pin.
-      packageManager: pkg.packageManager,
+      packageManager: package_.packageManager,
       pnpm: { ignoredBuiltDependencies: ["esbuild"] },
       private: true,
       type: "module",
@@ -156,37 +202,33 @@ try {
     join(temporary, "pnpm-workspace.yaml"),
     "allowBuilds:\n  esbuild: false\nminimumReleaseAge: 10080\n",
   );
-  // The lowest supported convex (the peer range floor) and the test helper's peers.
-  run("pnpm", [
-    "add",
-    join(temporary, tarball),
-    "convex@1.45.0",
-    "typescript@5.9.3",
-    "convex-test@0.0.56",
-    "vite@8.2.2",
-    "@types/node@22.20.2",
-    "vitest@5.1.1",
-    "@edge-runtime/vm@5.0.0",
-  ]);
-  // Docs contract on the installed package, then README examples in a stub host.
-  const installed = join(temporary, "node_modules", pkg.name);
+}
+
+/** Docs contract on the installed package, then README examples in a stub host. @param {string} temporary */
+function checkExamples(temporary) {
+  const installed = join(temporary, "node_modules", package_.name);
   const examples = checkDocumentation(installed, temporary);
   const hostFiles = writeHost(
     temporary,
     convexHost(installed, examples),
     examples,
   );
-  typecheck("ESNext", "vite/client,node", hostFiles);
+  typecheck(temporary, BUNDLER, hostFiles);
   // The README's own vitest.config.mts runs its test example.
-  run("pnpm", ["exec", "vitest", "run"]);
+  run("pnpm", ["exec", "vitest", "run"], temporary);
+}
+
+/** Consumer imports of every entry type-check and load. @param {string} temporary */
+function checkImports(temporary) {
+  const { name } = package_;
   writeFileSync(
     join(temporary, "consumer.ts"),
     `
-import { Invitations } from "${pkg.name}";
-import type { ComponentApi } from "${pkg.name}/_generated/component.js";
-import type { ComponentApi as BareComponentApi } from "${pkg.name}/_generated/component";
-import config from "${pkg.name}/convex.config.js";
-import bareConfig from "${pkg.name}/convex.config";
+import { Invitations } from "${name}";
+import type { ComponentApi } from "${name}/_generated/component.js";
+import type { ComponentApi as BareComponentApi } from "${name}/_generated/component";
+import config from "${name}/convex.config.js";
+import bareConfig from "${name}/convex.config";
 import { defineApp } from "convex/server";
 declare const component: ComponentApi;
 declare const bareComponent: BareComponentApi;
@@ -196,11 +238,16 @@ const app = defineApp(); app.use(config); app.use(bareConfig, { name: "bare" });
 void client; void bareClient; void app;
 `,
   );
-  typecheck("NodeNext", "node", ["consumer.ts"]);
+  typecheck(temporary, NODENEXT, ["consumer.ts"]);
+}
+
+/** The shipped `/test` helper type-checks for both module settings. @param {string} temporary */
+function checkTestHelper(temporary) {
+  const { name } = package_;
   writeFileSync(
     join(temporary, "registration.ts"),
     `
-import { register } from "${pkg.name}/test";
+import { register } from "${name}/test";
 import { convexTest } from "convex-test";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
@@ -208,17 +255,51 @@ const host = defineSchema({ unrelated: defineTable({ label: v.string() }) });
 register(convexTest(host, {}), "custom");
 `,
   );
-  typecheck("ESNext", "vite/client,node", ["registration.ts"]);
+  typecheck(temporary, BUNDLER, ["registration.ts"]);
   // The shipped test helper is TypeScript source: it must also compile for NodeNext consumers.
-  typecheck("NodeNext", "node", ["registration.ts"]);
-  run("node", [
-    "--input-type=module",
-    "-e",
-    `import { Invitations } from "${pkg.name}"; import config from "${pkg.name}/convex.config.js"; import bareConfig from "${pkg.name}/convex.config"; if (!Invitations || !config || !bareConfig) throw Error("missing export");`,
-  ]);
-  console.log(
-    "OK    docs contract, README examples and consumer imports pass on the installed tarball",
+  typecheck(temporary, NODENEXT, ["registration.ts"]);
+}
+
+/** The runtime entries load in Node. @param {string} temporary */
+function checkRuntimeImports(temporary) {
+  const { name } = package_;
+  run(
+    "node",
+    [
+      "--input-type=module",
+      "-e",
+      `import { Invitations } from "${name}"; import config from "${name}/convex.config.js"; import bareConfig from "${name}/convex.config"; if (!Invitations || !config || !bareConfig) throw Error("missing export");`,
+    ],
+    temporary,
   );
-} finally {
-  rmSync(temporary, { force: true, recursive: true });
+}
+
+/** Builds, packs and installs the package in a temporary consumer and checks it there. */
+function checkInstalled() {
+  const root = process.cwd();
+  const temporary = mkdtempSync(join(tmpdir(), "invitations-consumer-"));
+  try {
+    installConsumer(root, temporary);
+    checkExamples(temporary);
+    checkImports(temporary);
+    checkTestHelper(temporary);
+    checkRuntimeImports(temporary);
+    console.info(
+      "OK    docs contract, README examples and consumer imports pass on the installed tarball",
+    );
+  } finally {
+    rmSync(temporary, { force: true, recursive: true });
+  }
+}
+
+if (failures.length > 0) {
+  console.error(
+    `FAIL package contents (${failures.length}):\n${failures.map((failure) => `  - ${failure}`).join("\n")}`,
+  );
+  process.exitCode = 1;
+} else {
+  console.info(
+    `OK    package contents: ${packed.size} files, required files present, llms.txt and README.md links resolve inside the tarball`,
+  );
+  checkInstalled();
 }

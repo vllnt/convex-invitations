@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+
 import { invitationState, jsonValue } from "./validators.js";
 
 /**
@@ -21,20 +22,20 @@ import { invitationState, jsonValue } from "./validators.js";
  */
 export default defineSchema({
   invitations: defineTable({
-    tokenHash: v.optional(v.string()),
-    /** @deprecated migration-only raw token for rows written before hashed storage. */
-    token: v.optional(v.string()),
-    resourceRef: v.string(),
-    role: v.optional(jsonValue),
-    inviterRef: v.optional(v.string()),
-    inviteeRef: v.optional(v.string()),
-    payload: v.optional(jsonValue),
-    state: invitationState,
-    createdAt: v.number(),
-    expiresAt: v.number(),
     acceptedAt: v.optional(v.number()),
     acceptedBy: v.optional(v.string()),
+    createdAt: v.number(),
+    expiresAt: v.number(),
+    inviteeRef: v.optional(v.string()),
+    inviterRef: v.optional(v.string()),
+    payload: v.optional(jsonValue),
+    resourceRef: v.string(),
     revokedAt: v.optional(v.number()),
+    role: v.optional(jsonValue),
+    state: invitationState,
+    // Deprecated: migration-only raw token for rows written before hashed storage.
+    token: v.optional(v.string()),
+    tokenHash: v.optional(v.string()),
   })
     .index("by_token_hash", ["tokenHash"])
     .index("by_token", ["token"])

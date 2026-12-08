@@ -8,8 +8,9 @@ export async function migrateLegacyToken(
   tokenHash: string,
 ): Promise<Doc<"invitations">> {
   if (invite.token === undefined) return invite;
-  await db.patch("invitations", invite._id, { tokenHash, token: undefined });
-  return { ...invite, tokenHash, token: undefined };
+  await db.patch("invitations", invite._id, { token: undefined, tokenHash });
+  const { token: _legacyToken, ...migrated } = invite;
+  return { ...migrated, tokenHash };
 }
 
 /** Return the row found by digest, else look the raw token up among rows not yet migrated. */

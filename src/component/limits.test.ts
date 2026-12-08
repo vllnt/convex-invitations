@@ -1,7 +1,8 @@
 /// <reference types="vite/client" />
-import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
+import { convexTest } from "convex-test";
 import { describe, expect, test, vi } from "vitest";
+
 import { api } from "./_generated/api.js";
 import type { Doc } from "./_generated/dataModel.js";
 import schema from "./schema.js";
@@ -15,21 +16,49 @@ function setup() {
 
 const max = "x".repeat(256);
 const over = "x".repeat(257);
-const page = { numItems: 10, cursor: null };
+const page = { cursor: null, numItems: 10 };
+
+function live() {
+  return { createdAt: Date.now(), expiresAt: Date.now() + 60_000 };
+}
+
+function limitedSetup() {
+  return convexTest({ modules, schema, transactionLimits: true });
+}
+
+// Read the table a page at a time: all rows at once exceed the read limit.
+async function allRows(t: ReturnType<typeof limitedSetup>) {
+  const read = async (
+    cursor: null | string,
+    found: Doc<"invitations">[],
+  ): Promise<Doc<"invitations">[]> => {
+    const page = await t.run((ctx) =>
+      ctx.db.query("invitations").paginate({ cursor, numItems: 10 }),
+    );
+    const all = [...found, ...page.page];
+    return page.isDone ? all : read(page.continueCursor, all);
+  };
+  return read(null, []);
+}
+
+async function states(t: ReturnType<typeof limitedSetup>) {
+  const found = await allRows(t);
+  return found.map((row) => row.state);
+}
 
 function issueArgs(overrides: Record<string, string>) {
   return {
-    token: "tok",
-    resourceRef: "org",
     expiresAt: Date.now() + 60_000,
+    resourceRef: "org",
+    token: "tok",
     ...overrides,
   };
 }
 
 async function expectInvalidArgument(call: Promise<unknown>): Promise<void> {
   const error: unknown = await call.then(
-    () => undefined,
-    (reason: unknown) => reason,
+    () => "resolved",
+    (error_: unknown) => error_,
   );
   expect(error).toBeInstanceOf(ConvexError);
   expect(error).toMatchObject({
@@ -45,17 +74,17 @@ describe("host reference length cap", () => {
     const t = setup();
     await t.mutation(
       api.mutations.issue,
-      issueArgs({ resourceRef: max, inviterRef: max, inviteeRef: max }),
+      issueArgs({ inviteeRef: max, inviterRef: max, resourceRef: max }),
     );
     expect(
-      await t.mutation(api.mutations.accept, { token: "tok", acceptedBy: max }),
+      await t.mutation(api.mutations.accept, { acceptedBy: max, token: "tok" }),
     ).toMatchObject({ resourceRef: max });
     expect(
       await t.query(api.queries.getByToken, { token: "tok" }),
     ).toMatchObject({
-      inviterRef: max,
-      inviteeRef: max,
       acceptedBy: max,
+      inviteeRef: max,
+      inviterRef: max,
       state: "accepted",
     });
   });
@@ -77,7 +106,7 @@ describe("host reference length cap", () => {
     const t = setup();
     await t.mutation(api.mutations.issue, issueArgs({}));
     await expectInvalidArgument(
-      t.mutation(api.mutations.accept, { token: "tok", acceptedBy: over }),
+      t.mutation(api.mutations.accept, { acceptedBy: over, token: "tok" }),
     );
     const stored = await t.query(api.queries.getByToken, { token: "tok" });
     expect(stored).toMatchObject({ state: "pending" });
@@ -89,7 +118,7 @@ describe("host reference length cap", () => {
     const fits = emoji.repeat(128);
     const tooLong = emoji.repeat(129);
     expect(fits.length).toBe(256);
-    expect([...tooLong]).toHaveLength(129);
+    expect(Array.from(tooLong)).toHaveLength(129);
     expect(tooLong.length).toBe(258);
     expect(`${fits}a`.length).toBe(257);
 
@@ -98,25 +127,25 @@ describe("host reference length cap", () => {
     await expectInvalidArgument(
       t.mutation(
         api.mutations.issue,
-        issueArgs({ token: "tok-2", resourceRef: `${fits}a` }),
+        issueArgs({ resourceRef: `${fits}a`, token: "tok-2" }),
       ),
     );
     await expectInvalidArgument(
       t.mutation(
         api.mutations.issue,
-        issueArgs({ token: "tok-3", inviteeRef: tooLong }),
+        issueArgs({ inviteeRef: tooLong, token: "tok-3" }),
       ),
     );
     await expectInvalidArgument(
       t.mutation(api.mutations.accept, {
-        token: "tok",
         acceptedBy: `${fits}a`,
+        token: "tok",
       }),
     );
     expect(
       await t.mutation(api.mutations.accept, {
-        token: "tok",
         acceptedBy: fits,
+        token: "tok",
       }),
     ).toMatchObject({ resourceRef: fits });
   });
@@ -135,48 +164,43 @@ describe("rows stored before the cap with longer references", () => {
     const tokenHash = await tokenDigest(token);
     return t.run((ctx) =>
       ctx.db.insert("invitations", {
-        tokenHash,
-        resourceRef: long,
-        inviterRef: inviter,
         inviteeRef: invitee,
+        inviterRef: inviter,
+        resourceRef: long,
         state: "pending",
+        tokenHash,
         ...times,
       }),
     );
   }
 
-  const live = () => ({
-    createdAt: Date.now(),
-    expiresAt: Date.now() + 60_000,
-  });
-
   test("stay readable through getByToken, peek, listPending and listByResourceState", async () => {
     const t = setup();
     await seedOldRow(t, "old", live());
-    const refs = {
-      resourceRef: long,
-      inviterRef: inviter,
+    const references = {
       inviteeRef: invitee,
+      inviterRef: inviter,
+      resourceRef: long,
       state: "pending",
     };
     expect(
       await t.query(api.queries.getByToken, { token: "old" }),
-    ).toMatchObject(refs);
+    ).toMatchObject(references);
     expect(
       await t.mutation(api.mutations.peek, { token: "old" }),
-    ).toMatchObject(refs);
+    ).toMatchObject(references);
     const pending = await t.query(api.queries.listPending, {
-      resourceRef: long,
       paginationOpts: page,
+      resourceRef: long,
     });
     expect(pending.page).toHaveLength(1);
-    expect(pending.page[0]).toMatchObject(refs);
+    expect(pending.page[0]).toMatchObject(references);
     const byState = await t.query(api.queries.listByResourceState, {
+      paginationOpts: page,
       resourceRef: long,
       state: "pending",
-      paginationOpts: page,
     });
-    expect(byState.page[0]).toMatchObject(refs);
+    expect(byState.page[0]).toMatchObject(references);
   });
 
   test("can be accepted with a short acceptedBy; the stored refs are kept, not re-validated", async () => {
@@ -184,16 +208,16 @@ describe("rows stored before the cap with longer references", () => {
     const id = await seedOldRow(t, "old", live());
     expect(
       await t.mutation(api.mutations.accept, {
-        token: "old",
         acceptedBy: "user_1",
+        token: "old",
       }),
     ).toMatchObject({ resourceRef: long });
     expect(await t.run((ctx) => ctx.db.get("invitations", id))).toMatchObject({
-      resourceRef: long,
-      inviterRef: inviter,
-      inviteeRef: invitee,
-      state: "accepted",
       acceptedBy: "user_1",
+      inviteeRef: invitee,
+      inviterRef: inviter,
+      resourceRef: long,
+      state: "accepted",
     });
   });
 
@@ -201,7 +225,7 @@ describe("rows stored before the cap with longer references", () => {
     const t = setup();
     await seedOldRow(t, "old", live());
     await expectInvalidArgument(
-      t.mutation(api.mutations.accept, { token: "old", acceptedBy: over }),
+      t.mutation(api.mutations.accept, { acceptedBy: over, token: "old" }),
     );
     expect(
       await t.query(api.queries.getByToken, { token: "old" }),
@@ -215,8 +239,8 @@ describe("rows stored before the cap with longer references", () => {
     const id = await seedOldRow(t, "old", live());
     expect(await t.mutation(api.mutations.revoke, { token: "old" })).toBeNull();
     expect(await t.run((ctx) => ctx.db.get("invitations", id))).toMatchObject({
-      resourceRef: long,
       inviterRef: inviter,
+      resourceRef: long,
       state: "revoked",
     });
   });
@@ -246,8 +270,8 @@ describe("rows stored before the cap with longer references", () => {
 
     expect(
       await t.mutation(api.mutations.prune, {
-        retentionBefore: Date.now(),
         batch: 10,
+        retentionBefore: Date.now(),
       }),
     ).toBe(2);
     expect(await t.run((ctx) => ctx.db.get("invitations", peeked))).toBeNull();
@@ -260,7 +284,7 @@ describe("rows stored before the cap with longer references", () => {
     await expectInvalidArgument(
       t.mutation(
         api.mutations.issue,
-        issueArgs({ token: "new", resourceRef: long }),
+        issueArgs({ resourceRef: long, token: "new" }),
       ),
     );
   });
@@ -271,51 +295,33 @@ describe("daily sweeps with large rows", () => {
   // and write limits for one transaction, but still fewer rows than one batch.
   const rows = 60;
 
-  function limitedSetup() {
-    return convexTest({ schema, modules, transactionLimits: true });
-  }
-
   async function seedLarge(
     t: ReturnType<typeof limitedSetup>,
-    state: "pending" | "accepted",
-    count = rows,
-    bytes = 300_000,
+    state: "accepted" | "pending",
+    { bytes = 300_000, count = rows } = {},
   ) {
     const createdAt = Date.now() - 1000;
     const payload = { blob: "x".repeat(bytes) };
-    // Seed a few rows per transaction so the seeding stays under the limits.
-    for (let start = 0; start < count; start += 10) {
+    // Seed ten rows per transaction so the seeding stays under the limits.
+    for (const chunk of Array.from({ length: Math.ceil(count / 10) }).keys()) {
+      const start = chunk * 10;
       await t.run(async (ctx) => {
-        for (let index = start; index < Math.min(start + 10, count); index++) {
+        const end = Math.min(start + 10, count);
+        for (const index of Array.from(
+          { length: end - start },
+          (_, offset) => start + offset,
+        )) {
           await ctx.db.insert("invitations", {
-            tokenHash: await tokenDigest(`large-${index}`),
-            resourceRef: "org",
-            payload,
-            state,
             createdAt,
             expiresAt: createdAt + 1,
+            payload,
+            resourceRef: "org",
+            state,
+            tokenHash: await tokenDigest(`large-${index}`),
           });
         }
       });
     }
-  }
-
-  // Read the table a page at a time: all rows at once exceed the read limit.
-  async function allRows(t: ReturnType<typeof limitedSetup>) {
-    const found: Doc<"invitations">[] = [];
-    let cursor: string | null = null;
-    for (;;) {
-      const page = await t.run((ctx) =>
-        ctx.db.query("invitations").paginate({ numItems: 10, cursor }),
-      );
-      found.push(...page.page);
-      if (page.isDone) return found;
-      cursor = page.continueCursor;
-    }
-  }
-
-  async function states(t: ReturnType<typeof limitedSetup>) {
-    return (await allRows(t)).map((row) => row.state);
   }
 
   test("deletes every terminal row past retention, over several passes", async () => {
@@ -324,8 +330,8 @@ describe("daily sweeps with large rows", () => {
       const t = limitedSetup();
       await seedLarge(t, "accepted");
       const first = await t.mutation(api.mutations.prune, {
-        retentionBefore: Date.now(),
         batch: 200,
+        retentionBefore: Date.now(),
       });
       expect(first).toBeGreaterThan(0);
       expect(first).toBeLessThan(rows);
@@ -345,7 +351,9 @@ describe("daily sweeps with large rows", () => {
       expect(first).toBeGreaterThan(0);
       expect(first).toBeLessThan(rows);
       await t.finishAllScheduledFunctions(vi.runAllTimers);
-      expect(await states(t)).toEqual(Array(rows).fill("expired"));
+      expect(await states(t)).toEqual(
+        Array.from({ length: rows }).fill("expired"),
+      );
     } finally {
       vi.useRealTimers();
     }
@@ -355,10 +363,10 @@ describe("daily sweeps with large rows", () => {
     vi.useFakeTimers();
     try {
       const t = limitedSetup();
-      await seedLarge(t, "accepted", 20, 1_000_000);
+      await seedLarge(t, "accepted", { bytes: 1_000_000, count: 20 });
       const first = await t.mutation(api.mutations.prune, {
-        retentionBefore: Date.now(),
         batch: 200,
+        retentionBefore: Date.now(),
       });
       expect(first).toBeGreaterThan(0);
       expect(first).toBeLessThan(20);
@@ -376,16 +384,17 @@ describe("daily sweeps with large rows", () => {
       // 50 rows (the cron's default batch) of about 400 KB hold about 20 MB.
       const count = 50;
       const payload = { blob: "x".repeat(400_000) };
-      for (let start = 0; start < count; start += 10) {
+      for (const chunk of Array.from({ length: count / 10 }).keys()) {
         await t.run(async (ctx) => {
-          for (let index = start; index < start + 10; index++) {
+          for (const offset of Array.from({ length: 10 }).keys()) {
+            const index = chunk * 10 + offset;
             await ctx.db.insert("invitations", {
-              token: `legacy-${index}`,
-              resourceRef: "org",
-              payload,
-              state: "pending",
               createdAt: Date.now(),
               expiresAt: Date.now() + 60_000,
+              payload,
+              resourceRef: "org",
+              state: "pending",
+              token: `legacy-${index}`,
             });
           }
         });
@@ -396,11 +405,16 @@ describe("daily sweeps with large rows", () => {
       expect(first).toBeLessThan(count);
       await t.finishAllScheduledFunctions(vi.runAllTimers);
       const stored = await allRows(t);
-      expect(stored.map((row) => row.token)).toEqual(Array(count).fill(undefined));
+      expect(stored).toHaveLength(count);
+      expect(stored.filter((row) => row.token !== undefined)).toEqual([]);
       const expected = await Promise.all(
-        Array.from({ length: count }, (_, index) => tokenDigest(`legacy-${index}`)),
+        Array.from({ length: count }, (_, index) =>
+          tokenDigest(`legacy-${index}`),
+        ),
       );
-      expect(stored.map((row) => row.tokenHash).sort()).toEqual(expected.sort());
+      expect(stored.map((row) => row.tokenHash).sort()).toEqual(
+        expected.sort(),
+      );
     } finally {
       vi.useRealTimers();
     }

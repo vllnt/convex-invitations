@@ -5,16 +5,18 @@ import type {
   PaginationOptions,
   PaginationResult,
 } from "convex/server";
+
+import { DEFAULT_PRUNE_BATCH, DEFAULT_TTL_MS } from "../shared.js";
+
 import type {
   InvitationGrant,
   InvitationMetadata,
+  InvitationsOptions,
   InvitationState,
   InvitationView,
-  InvitationsOptions,
   IssueOptions,
   Parser,
 } from "./types.js";
-import { DEFAULT_PRUNE_BATCH, DEFAULT_TTL_MS } from "../shared.js";
 
 /**
  * The component's raw invitation view, before the client narrows opaque host
@@ -22,23 +24,23 @@ import { DEFAULT_PRUNE_BATCH, DEFAULT_TTL_MS } from "../shared.js";
  * runs the host validators over them at its typed boundary.
  */
 type RawMetadata = {
-  resourceRef: string;
-  role?: unknown;
-  inviterRef?: string;
-  inviteeRef?: string;
-  payload?: unknown;
-  state: InvitationState;
-  createdAt: number;
-  expiresAt: number;
   acceptedAt?: number;
   acceptedBy?: string;
+  createdAt: number;
+  expiresAt: number;
+  inviteeRef?: string;
+  inviterRef?: string;
+  payload?: unknown;
+  resourceRef: string;
   revokedAt?: number;
+  role?: unknown;
+  state: InvitationState;
 };
 
 type RawView = RawMetadata & { token: string };
 
 /** The component's raw accept grant, before the client narrows opaque host data. */
-type RawGrant = { resourceRef: string; role?: unknown; payload?: unknown };
+type RawGrant = { payload?: unknown; resourceRef: string; role?: unknown };
 
 /**
  * The invitations component's function references, as exposed on the host via
@@ -46,39 +48,28 @@ type RawGrant = { resourceRef: string; role?: unknown; payload?: unknown };
  * (`unknown`); the {@link Invitations} client narrows them at its own typed
  * boundary.
  */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- published interface; switching to a type alias changes the .d.ts
 export interface InvitationsComponent {
   mutations: {
+    accept: FunctionReference<
+      "mutation",
+      "internal",
+      { acceptedBy: string; token: string },
+      RawGrant
+    >;
     issue: FunctionReference<
       "mutation",
       "internal",
       {
-        token: string;
+        expiresAt: number;
+        inviteeRef?: string;
+        inviterRef?: string;
+        payload?: unknown;
         resourceRef: string;
         role?: unknown;
-        inviterRef?: string;
-        inviteeRef?: string;
-        payload?: unknown;
-        expiresAt: number;
+        token: string;
       },
-      { token: string; expiresAt: number }
-    >;
-    accept: FunctionReference<
-      "mutation",
-      "internal",
-      { token: string; acceptedBy: string },
-      RawGrant
-    >;
-    revoke: FunctionReference<
-      "mutation",
-      "internal",
-      { token: string },
-      null
-    >;
-    peek: FunctionReference<
-      "mutation",
-      "internal",
-      { token: string },
-      RawView | null
+      { expiresAt: number; token: string }
     >;
     migrateLegacyTokens: FunctionReference<
       "mutation",
@@ -86,51 +77,66 @@ export interface InvitationsComponent {
       { batch?: number },
       number
     >;
+    peek: FunctionReference<
+      "mutation",
+      "internal",
+      { token: string },
+      null | RawView
+    >;
     prune: FunctionReference<
       "mutation",
       "internal",
-      { before?: number; retentionBefore?: number; batch: number },
+      { batch: number; before?: number; retentionBefore?: number },
       number
     >;
+    revoke: FunctionReference<"mutation", "internal", { token: string }, null>;
   };
   queries: {
     getByToken: FunctionReference<
       "query",
       "internal",
       { token: string },
-      RawView | null
-    >;
-    listPending: FunctionReference<
-      "query",
-      "internal",
-      { resourceRef: string; paginationOpts: PaginationOptions },
-      PaginationResult<RawMetadata>
+      null | RawView
     >;
     listByResourceState: FunctionReference<
       "query",
       "internal",
       {
+        paginationOpts: PaginationOptions;
         resourceRef: string;
         state: InvitationState;
-        paginationOpts: PaginationOptions;
       },
+      PaginationResult<RawMetadata>
+    >;
+    listPending: FunctionReference<
+      "query",
+      "internal",
+      { paginationOpts: PaginationOptions; resourceRef: string },
       PaginationResult<RawMetadata>
     >;
   };
 }
 
-interface RunQueryCtx {
-  runQuery<Q extends FunctionReference<"query", "internal">>(
-    reference: Q,
-    args: FunctionArgs<Q>,
-  ): Promise<FunctionReturnType<Q>>;
-}
+type RunQueryCtx = {
+  runQuery<TQuery extends FunctionReference<"query", "internal">>(
+    reference: TQuery,
+    args: FunctionArgs<TQuery>,
+  ): Promise<FunctionReturnType<TQuery>>;
+};
 
-interface RunMutationCtx {
-  runMutation<M extends FunctionReference<"mutation", "internal">>(
-    reference: M,
-    args: FunctionArgs<M>,
-  ): Promise<FunctionReturnType<M>>;
+type RunMutationCtx = {
+  runMutation<TMutation extends FunctionReference<"mutation", "internal">>(
+    reference: TMutation,
+    args: FunctionArgs<TMutation>,
+  ): Promise<FunctionReturnType<TMutation>>;
+};
+
+/** `createdAt` then `expiresAt`, spread after `state` so a view keeps its runtime key order. */
+function lifetime(raw: { createdAt: number; expiresAt: number }): {
+  createdAt: number;
+  expiresAt: number;
+} {
+  return { createdAt: raw.createdAt, expiresAt: raw.expiresAt };
 }
 
 /**
@@ -187,7 +193,10 @@ export class Invitations<TRole = unknown, TPayload = unknown> {
   }
 
   /** Narrow an opaque value through a host parser; pass `undefined` and unset parsers through. */
-  private parse<T>(value: unknown, parser: Parser<T> | undefined): T | undefined {
+  private parse<T>(
+    value: unknown,
+    parser: Parser<T> | undefined,
+  ): T | undefined {
     if (value === undefined) {
       return undefined;
     }
@@ -197,19 +206,21 @@ export class Invitations<TRole = unknown, TPayload = unknown> {
     return parser(value);
   }
 
+  /** Projects a raw row; the key order is what callers see (Object.keys, JSON), kept as released. */
   private metadata(raw: RawMetadata): InvitationMetadata<TRole, TPayload> {
+    const role = this.parse(raw.role, this.roleValidator);
+    const payload = this.parse(raw.payload, this.payloadValidator);
     return {
       resourceRef: raw.resourceRef,
-      role: this.parse(raw.role, this.roleValidator),
-      inviterRef: raw.inviterRef,
-      inviteeRef: raw.inviteeRef,
-      payload: this.parse(raw.payload, this.payloadValidator),
+      ...(role === undefined ? {} : { role }),
+      ...(raw.inviterRef === undefined ? {} : { inviterRef: raw.inviterRef }),
+      ...(raw.inviteeRef === undefined ? {} : { inviteeRef: raw.inviteeRef }),
+      ...(payload === undefined ? {} : { payload }),
       state: raw.state,
-      createdAt: raw.createdAt,
-      expiresAt: raw.expiresAt,
-      acceptedAt: raw.acceptedAt,
-      acceptedBy: raw.acceptedBy,
-      revokedAt: raw.revokedAt,
+      ...lifetime(raw),
+      ...(raw.acceptedAt === undefined ? {} : { acceptedAt: raw.acceptedAt }),
+      ...(raw.acceptedBy === undefined ? {} : { acceptedBy: raw.acceptedBy }),
+      ...(raw.revokedAt === undefined ? {} : { revokedAt: raw.revokedAt }),
     };
   }
 
@@ -220,10 +231,12 @@ export class Invitations<TRole = unknown, TPayload = unknown> {
 
   /** Project a raw accept grant into the typed, validated grant. */
   private grant(raw: RawGrant): InvitationGrant<TRole, TPayload> {
+    const role = this.parse(raw.role, this.roleValidator);
+    const payload = this.parse(raw.payload, this.payloadValidator);
     return {
       resourceRef: raw.resourceRef,
-      role: this.parse(raw.role, this.roleValidator),
-      payload: this.parse(raw.payload, this.payloadValidator),
+      ...(role === undefined ? {} : { role }),
+      ...(payload === undefined ? {} : { payload }),
     };
   }
 
@@ -242,21 +255,25 @@ export class Invitations<TRole = unknown, TPayload = unknown> {
   async issue(
     ctx: RunMutationCtx,
     resourceRef: string,
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- published parameter name, shown in the .d.ts and named in README.md and docs/API.md
     opts: IssueOptions<TRole, TPayload> = {},
-  ): Promise<{ token: string; expiresAt: number }> {
+  ): Promise<{ expiresAt: number; token: string }> {
     const token = this.generateToken();
     const expiresAt = opts.expiresAt ?? Date.now() + (opts.ttlMs ?? this.ttlMs);
+    const role = this.parse(opts.role, this.roleValidator);
+    const payload = this.parse(opts.payload, this.payloadValidator);
     return ctx.runMutation(this.component.mutations.issue, {
-      token,
-      resourceRef,
-      role: this.parse(opts.role, this.roleValidator),
-      inviterRef: opts.inviterRef,
-      inviteeRef: opts.inviteeRef,
-      payload: this.parse(opts.payload, this.payloadValidator),
       expiresAt,
+      ...(opts.inviteeRef === undefined ? {} : { inviteeRef: opts.inviteeRef }),
+      ...(opts.inviterRef === undefined ? {} : { inviterRef: opts.inviterRef }),
+      ...(payload === undefined ? {} : { payload }),
+      resourceRef,
+      ...(role === undefined ? {} : { role }),
+      token,
     });
   }
 
+  // eslint-disable-next-line write-good-comments/write-good-comments -- TSDoc text that ships in the published .d.ts; kept unchanged in this no-API-change release
   /**
    * Redeem an invitation by its `token` for the opaque `acceptedBy` subject —
    * the single-use accept. Consumes the invite (transitions it to `accepted`)
@@ -275,8 +292,8 @@ export class Invitations<TRole = unknown, TPayload = unknown> {
     acceptedBy: string,
   ): Promise<InvitationGrant<TRole, TPayload>> {
     const raw = await ctx.runMutation(this.component.mutations.accept, {
-      token,
       acceptedBy,
+      token,
     });
     return this.grant(raw);
   }
@@ -298,12 +315,16 @@ export class Invitations<TRole = unknown, TPayload = unknown> {
     token: string,
   ): Promise<InvitationView<TRole, TPayload> | null> {
     const raw = await ctx.runMutation(this.component.mutations.peek, { token });
+    // eslint-disable-next-line unicorn/no-null -- the published return type is `InvitationView | null`; `null` means no such invite
     return raw === null ? null : this.view(raw);
   }
 
   /** Migrate raw pre-upgrade bearer tokens to hashed storage in bounded batches. */
   migrateLegacyTokens(ctx: RunMutationCtx, batch?: number): Promise<number> {
-    return ctx.runMutation(this.component.mutations.migrateLegacyTokens, { batch });
+    return ctx.runMutation(
+      this.component.mutations.migrateLegacyTokens,
+      batch === undefined ? {} : { batch },
+    );
   }
 
   /**
@@ -316,12 +337,15 @@ export class Invitations<TRole = unknown, TPayload = unknown> {
    */
   prune(
     ctx: RunMutationCtx,
-    opts: { before?: number; retentionBefore?: number; batch?: number } = {},
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- published parameter name, shown in the .d.ts and named in README.md and docs/API.md
+    opts: { batch?: number; before?: number; retentionBefore?: number } = {},
   ): Promise<number> {
     return ctx.runMutation(this.component.mutations.prune, {
-      before: opts.before,
-      retentionBefore: opts.retentionBefore,
       batch: opts.batch ?? DEFAULT_PRUNE_BATCH,
+      ...(opts.before === undefined ? {} : { before: opts.before }),
+      ...(opts.retentionBefore === undefined
+        ? {}
+        : { retentionBefore: opts.retentionBefore }),
     });
   }
 
@@ -335,7 +359,10 @@ export class Invitations<TRole = unknown, TPayload = unknown> {
     ctx: RunQueryCtx,
     token: string,
   ): Promise<InvitationView<TRole, TPayload> | null> {
-    const raw = await ctx.runQuery(this.component.queries.getByToken, { token });
+    const raw = await ctx.runQuery(this.component.queries.getByToken, {
+      token,
+    });
+    // eslint-disable-next-line unicorn/no-null -- the published return type is `InvitationView | null`; `null` means no such invite
     return raw === null ? null : this.view(raw);
   }
 
@@ -350,8 +377,8 @@ export class Invitations<TRole = unknown, TPayload = unknown> {
     paginationOpts: PaginationOptions,
   ): Promise<PaginationResult<InvitationMetadata<TRole, TPayload>>> {
     const result = await ctx.runQuery(this.component.queries.listPending, {
-      resourceRef,
       paginationOpts,
+      resourceRef,
     });
     return { ...result, page: result.page.map((raw) => this.metadata(raw)) };
   }
@@ -361,6 +388,7 @@ export class Invitations<TRole = unknown, TPayload = unknown> {
    * for an accepted/revoked/expired audit surface. Returns the standard Convex
    * pagination envelope with each row narrowed to the typed view.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   async listByResourceState(
     ctx: RunQueryCtx,
     resourceRef: string,
@@ -369,18 +397,18 @@ export class Invitations<TRole = unknown, TPayload = unknown> {
   ): Promise<PaginationResult<InvitationMetadata<TRole, TPayload>>> {
     const result = await ctx.runQuery(
       this.component.queries.listByResourceState,
-      { resourceRef, state, paginationOpts },
+      { paginationOpts, resourceRef, state },
     );
     return { ...result, page: result.page.map((raw) => this.metadata(raw)) };
   }
 }
 
-export type {
-  InvitationGrant,
-  InvitationMetadata,
-  InvitationState,
-  InvitationView,
-  InvitationsOptions,
-  IssueOptions,
-  Parser,
-};
+export {
+  type InvitationGrant,
+  type InvitationMetadata,
+  type InvitationsOptions,
+  type InvitationState,
+  type InvitationView,
+  type IssueOptions,
+  type Parser,
+} from "./types.js";

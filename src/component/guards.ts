@@ -7,7 +7,9 @@ import { ConvexError } from "convex/values";
  */
 export const MAX_REF_LENGTH = 256;
 
-function invalidArgument(message: string): ConvexError<{ code: string; message: string }> {
+function invalidArgument(
+  message: string,
+): ConvexError<{ code: string; message: string }> {
   return new ConvexError({ code: "INVALID_ARGUMENT", message });
 }
 
