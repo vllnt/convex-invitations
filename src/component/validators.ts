@@ -28,17 +28,17 @@ export const invitationState = v.union(
  * interpreting them.
  */
 export const invitationMetadataView = v.object({
-  resourceRef: v.string(),
-  role: v.optional(jsonValue),
-  inviterRef: v.optional(v.string()),
-  inviteeRef: v.optional(v.string()),
-  payload: v.optional(jsonValue),
-  state: invitationState,
-  createdAt: v.number(),
-  expiresAt: v.number(),
   acceptedAt: v.optional(v.number()),
   acceptedBy: v.optional(v.string()),
+  createdAt: v.number(),
+  expiresAt: v.number(),
+  inviteeRef: v.optional(v.string()),
+  inviterRef: v.optional(v.string()),
+  payload: v.optional(jsonValue),
+  resourceRef: v.string(),
   revokedAt: v.optional(v.number()),
+  role: v.optional(jsonValue),
+  state: invitationState,
 });
 
 /**
@@ -46,16 +46,16 @@ export const invitationMetadataView = v.object({
  * the caller supplied (echoed back, never read from storage).
  */
 export const invitationView = v.object({
-  token: v.string(),
-  resourceRef: v.string(),
-  role: v.optional(jsonValue),
-  inviterRef: v.optional(v.string()),
-  inviteeRef: v.optional(v.string()),
-  payload: v.optional(jsonValue),
-  state: invitationState,
-  createdAt: v.number(),
-  expiresAt: v.number(),
   acceptedAt: v.optional(v.number()),
   acceptedBy: v.optional(v.string()),
+  createdAt: v.number(),
+  expiresAt: v.number(),
+  inviteeRef: v.optional(v.string()),
+  inviterRef: v.optional(v.string()),
+  payload: v.optional(jsonValue),
+  resourceRef: v.string(),
   revokedAt: v.optional(v.number()),
+  role: v.optional(jsonValue),
+  state: invitationState,
+  token: v.string(),
 });

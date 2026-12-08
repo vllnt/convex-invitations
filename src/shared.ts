@@ -5,7 +5,7 @@ export const COMPONENT_NAME = "invitations";
 
 /**
  * The invitation lifecycle states. `pending` is the freshly-issued, still-open
- * invite; it transitions exactly once into a terminal state — `accepted`
+ * invite; it transitions once, and only once, into a terminal state — `accepted`
  * (consumed, single-use), `revoked` (cancelled by the host), or `expired`
  * (its TTL elapsed). Terminal states are final — a transition out of one is
  * rejected.

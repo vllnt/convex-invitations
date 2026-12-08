@@ -47,7 +47,7 @@ paths are files inside the installed package.
 
 ## Examples
 
-- [Example component wrapper](https://github.com/vllnt/convex-invitations/blob/main/example/convex/example.ts): Host-app wrapper functions (repository only)
+- [Example component wrapper](https://github.com/vllnt/convex-invitations/blob/main/example/convex/mutations.ts): Host-app wrapper functions (repository only)
 - [Example tests](https://github.com/vllnt/convex-invitations/blob/main/example/convex/example.test.ts): Usage coverage with `convex-test` (repository only)
 
 ## Optional
